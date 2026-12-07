@@ -22,8 +22,9 @@ class BilibiliHandler(BaseHandler):
     FULL_URL_PATTERNS = (
         r'https?://(?:www\.)?bilibili\.com/video/(BV[a-zA-Z0-9]+)/?',
     )
-    SHORT_URL_PATTERNS = (
-        r'https?://(?:www\.)?b23\.tv/[a-zA-Z0-9]+',  # Share URL
+    SHORT_URL_PATTERNS = ( # Share URL
+        r'https?://(?:www\.)?b23\.tv/[a-zA-Z0-9]+',
+        r'https?://(?:www\.)?bili2233\.cn/[a-zA-Z0-9]+',
     )
     CREATOR_URL_PATTERN = r'(?:https?:)?//space\.bilibili\.com/(\d+)'
 
