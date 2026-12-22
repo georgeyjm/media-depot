@@ -25,7 +25,10 @@ const state = {
         candidate: null,
         keepId: null,
         skipped: [],
-        busy: false,
+        lastDecision: null, // The one decision Z undoes: { action: 'merge' | 'distinct' | 'skip', candidate_id, ... }
+        saving: false,
+        loading: false,
+        loadId: 0,
         revealHeld: false,
         revealLatched: false,
         difference: false,
@@ -94,6 +97,9 @@ const elements = {
     dedupMergeBtn: $('#dedup-merge-btn'),
     dedupDistinctBtn: $('#dedup-distinct-btn'),
     dedupSkipBtn: $('#dedup-skip-btn'),
+    dedupNotice: $('#dedup-notice'),
+    dedupNoticeText: $('#dedup-notice-text'),
+    dedupUndoBtn: $('#dedup-undo-btn'),
 
     // Media Modal
     mediaModal: $('#media-modal'),
@@ -1431,21 +1437,26 @@ function initDedup() {
     elements.dedupMergeBtn.addEventListener('click', () => resolveDedupTask('merge'));
     elements.dedupDistinctBtn.addEventListener('click', () => resolveDedupTask('distinct'));
     elements.dedupSkipBtn.addEventListener('click', skipDedupTask);
+    elements.dedupUndoBtn.addEventListener('click', undoDedupDecision);
     elements.dedupCards.addEventListener('click', handleDedupCardsClick);
     elements.dedupEmpty.addEventListener('click', (e) => {
         if (!e.target.closest('#dedup-revisit-btn')) return;
         state.dedup.skipped = [];
+        if (state.dedup.lastDecision?.action === 'skip') setLastDedupDecision(null);
         loadNextDedupTask();
     });
 
     document.addEventListener('keydown', handleDedupKeyDown);
     document.addEventListener('keyup', handleDedupKeyUp);
 
-    refreshDedupBadge();
+    // Merges and not-duplicates are remembered by the server, so undo survives a reload
+    refreshDedupBadge().then((stats) => {
+        if (stats && !state.dedup.lastDecision) setLastDedupDecision(stats.last_decision);
+    });
 }
 
 function dedupKeysActive(e) {
-    if (state.currentPage !== 'dedup' || !state.dedup.candidate) return false;
+    if (state.currentPage !== 'dedup') return false;
     if ($('.modal-overlay.active')) return false;
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     return !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
@@ -1459,7 +1470,15 @@ function handleDedupKeyDown(e) {
         return;
     }
 
+    // Undo also works once no tasks are left
+    if (key === 'z') {
+        e.preventDefault();
+        undoDedupDecision();
+        return;
+    }
+
     const { candidate } = state.dedup;
+    if (!candidate) return;
     switch (key) {
         case ' ': setDedupReveal(true); break;
         case 't': state.dedup.revealLatched = !state.dedup.revealLatched; renderDedupStage(); break;
@@ -1628,32 +1647,37 @@ async function loadDedupImage(asset) {
     return img;
 }
 
-async function loadNextDedupTask() {
+/** Show the next task; `preferId` is shown first if it is still pending. A newer call supersedes a running one. */
+async function loadNextDedupTask(preferId = null) {
     const dedup = state.dedup;
-    if (dedup.busy) return;
-    dedup.busy = true;
+    const loadId = ++dedup.loadId;
+    dedup.loading = true;
     elements.dedupTask.classList.add('loading');
 
     try {
         const params = new URLSearchParams();
         if (dedup.skipped.length) params.set('exclude', dedup.skipped.join(','));
+        if (preferId) params.set('prefer', preferId);
         const response = await fetch(`/api/dedup/next?${params}`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         if (response.status === 204) {
-            showDedupEmpty();
+            if (loadId === dedup.loadId) showDedupEmpty();
         } else {
             const candidate = await response.json();
             // Decode both before showing, so the very first flip is instant
             const [imgA, imgB] = await Promise.all([loadDedupImage(candidate.asset_a), loadDedupImage(candidate.asset_b)]);
-            showDedupTask(candidate, imgA, imgB);
+            if (loadId === dedup.loadId) showDedupTask(candidate, imgA, imgB);
         }
     } catch (err) {
+        if (loadId !== dedup.loadId) return;
         console.error('Load dedup task error:', err);
         showNotification('Failed to load dedup task', 'error');
     } finally {
-        dedup.busy = false;
-        elements.dedupTask.classList.remove('loading');
+        if (loadId === dedup.loadId) {
+            dedup.loading = false;
+            elements.dedupTask.classList.remove('loading');
+        }
     }
     refreshDedupBadge();
 }
@@ -1708,16 +1732,83 @@ function showDedupEmpty() {
 }
 
 function skipDedupTask() {
-    const { candidate, busy } = state.dedup;
-    if (busy || !candidate) return;
+    const { candidate, saving, loading } = state.dedup;
+    if (saving || loading || !candidate) return;
     state.dedup.skipped.push(candidate.id);
+    setLastDedupDecision({ action: 'skip', candidate_id: candidate.id });
     loadNextDedupTask();
+}
+
+function setLastDedupDecision(decision) {
+    state.dedup.lastDecision = decision;
+    elements.dedupNotice.style.display = decision ? 'flex' : 'none';
+    if (!decision) return;
+    const kept = decision.kept_width ? `the ${decision.kept_width} × ${decision.kept_height} image` : 'one image';
+    elements.dedupNoticeText.textContent = {
+        merge: `Merged. Kept ${kept}.`,
+        distinct: 'Marked as not duplicate.',
+        skip: 'Skipped.',
+    }[decision.action];
+}
+
+/** Undo the last decision (only that one) and go back to its pair. */
+async function undoDedupDecision() {
+    const dedup = state.dedup;
+    const decision = dedup.lastDecision;
+    // Allowed while the next pair is still loading: that is when a misclick is noticed
+    if (dedup.saving || !decision) return;
+
+    if (decision.action === 'skip') {
+        dedup.skipped = dedup.skipped.filter((id) => id !== decision.candidate_id);
+        setLastDedupDecision(null);
+        loadNextDedupTask(decision.candidate_id);
+        return;
+    }
+
+    dedup.saving = true;
+    let reopenedId = null;
+    try {
+        const response = await fetch('/api/dedup/undo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ candidate_id: decision.candidate_id }),
+        });
+        const result = await response.json();
+        if (response.status === 409) {
+            setLastDedupDecision(null);
+            showNotification(result.detail, 'error');
+            return;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        reopenedId = result.reopened_id;
+        setLastDedupDecision(null);
+        if (decision.action === 'merge' && reopenedId === null) {
+            showNotification('Undone. The other image was removed because no post uses it anymore');
+        } else if (result.missing) {
+            showNotification(`Undone, except for ${result.missing} link${result.missing === 1 ? '' : 's'} to posts deleted since`);
+        }
+    } catch (err) {
+        console.error('Undo dedup decision error:', err);
+        showNotification('Failed to undo', 'error');
+        return;
+    } finally {
+        dedup.saving = false;
+    }
+    if (decision.action === 'merge') forgetLoadedPosts();
+    loadNextDedupTask(reopenedId);
+}
+
+/** File paths changed on the server: cached library/job lists may point at files that moved. */
+function forgetLoadedPosts() {
+    state.posts.items = [];
+    state.jobs.items = [];
 }
 
 async function resolveDedupTask(action) {
     const dedup = state.dedup;
-    if (dedup.busy || !dedup.candidate) return;
-    dedup.busy = true;
+    if (dedup.saving || dedup.loading || !dedup.candidate) return;
+    dedup.saving = true;
 
     try {
         const response = await fetch(`/api/dedup/${dedup.candidate.id}/resolve`, {
@@ -1730,21 +1821,19 @@ async function resolveDedupTask(action) {
         } else if (!response.ok) {
             throw new Error(`HTTP ${response.status}: ${await response.text()}`);
         } else {
-            updateDedupBadge((await response.json()).pending);
+            const stats = await response.json();
+            updateDedupBadge(stats.pending);
+            setLastDedupDecision(stats.last_decision);
         }
     } catch (err) {
         console.error('Resolve dedup task error:', err);
         showNotification('Failed to resolve task', 'error');
-        dedup.busy = false;
         return;
+    } finally {
+        dedup.saving = false;
     }
 
-    if (action === 'merge') {
-        // Merged files moved to the trash: cached library/job lists may point at them
-        state.posts.items = [];
-        state.jobs.items = [];
-    }
-    dedup.busy = false;
+    if (action === 'merge') forgetLoadedPosts();
     loadNextDedupTask();
 }
 
@@ -1752,9 +1841,12 @@ async function refreshDedupBadge() {
     try {
         const response = await fetch('/api/dedup/stats');
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        updateDedupBadge((await response.json()).pending);
+        const stats = await response.json();
+        updateDedupBadge(stats.pending);
+        return stats;
     } catch (err) {
         console.error('Dedup stats error:', err);
+        return null;
     }
 }
 

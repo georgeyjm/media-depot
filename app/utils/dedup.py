@@ -15,7 +15,7 @@ import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import imagehash
 import pillow_heif
@@ -25,15 +25,17 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
-from app.models import Creator, DedupCandidate, MediaAsset, MediaFingerprint, Post, PostMedia
+from app.models import Creator, DedupCandidate, DedupLastDecision, MediaAsset, MediaFingerprint, Post, PostMedia
 from app.models.enums import MEDIA_TYPE_PRIORITY, DedupStatus, MediaType
-from app.utils.db import to_absolute_media_path, to_relative_media_path
+from app.utils.db import delete_orphaned_media_files, to_absolute_media_path, to_relative_media_path
+from app.utils.download import hash_file
 
 
 pillow_heif.register_heif_opener()
 
 FINGERPRINT_ALGO = 'phash64-v1'
 TRASH_DIR = settings.MEDIA_ROOT_DIR / '.trash'
+MERGE_LOG = settings.MEDIA_ROOT_DIR / 'dedup.log'
 
 # Asset types that are visually compared with each other
 DEDUP_FAMILY = (MediaType.image, MediaType.live_photo, MediaType.thumbnail)
@@ -205,36 +207,96 @@ def repair_thumbnail_typed_post_media(db: Session) -> tuple[int, int]:
     return len(assets), new_candidates
 
 
-def _move_to_trash(file_path: str) -> Optional[Path]:
-    '''Move a media file into the trash directory, keeping its relative path. Returns the new path.'''
-    source = to_absolute_media_path(file_path)
-    if not source.exists():
-        return None
-    destination = TRASH_DIR / to_relative_media_path(source)
-    if destination.exists():
-        destination = destination.with_name(f'{destination.stem}_{uuid.uuid4().hex[:8]}{destination.suffix}')
+def _unused_path(path: Path) -> Path:
+    return path.with_name(f'{path.stem}_{uuid.uuid4().hex[:8]}{path.suffix}') if path.exists() else path
+
+
+def _move_file(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(source, destination)
-    return destination
 
 
-def merge_assets(db: Session, keeper: MediaAsset, loser: MediaAsset) -> None:
+def _log(message: str) -> None:
+    '''Append to the merge log, which tells where the files in the trash came from.'''
+    try:
+        with MERGE_LOG.open('a', encoding='utf-8') as f:
+            f.write(f'{datetime.now(timezone.utc).isoformat(timespec="seconds")} {message}\n')
+    except OSError as e:
+        print(f'Failed to write {MERGE_LOG}: {e}. Message: {message}')
+
+
+def _row_values(row: Any) -> dict[str, Any]:
+    '''Column values of an ORM row as JSON-compatible data.'''
+    values = {column.name: getattr(row, column.name) for column in row.__table__.columns}
+    return {name: value.isoformat() if isinstance(value, datetime) else value for name, value in values.items()}
+
+
+def _insert_row(db: Session, model: Any, values: dict[str, Any]) -> bool:
+    '''Re-insert a row saved by _row_values. Returns False if it conflicts with an existing row.'''
+    values = {
+        name: datetime.fromisoformat(value) if value and name.endswith('_at') else value
+        for name, value in values.items()
+    }
+    statement = insert(model).values(**values).on_conflict_do_nothing().returning(model.__table__.primary_key.columns.values()[0])
+    return db.execute(statement).first() is not None
+
+
+def _save_last_decision(db: Session, candidate_id: int, merge_snapshot: Optional[dict[str, Any]]) -> None:
+    values = {'candidate_id': candidate_id, 'merge_snapshot': merge_snapshot}
+    db.execute(insert(DedupLastDecision).values(id=1, **values).on_conflict_do_update(index_elements=['id'], set_=values))
+
+
+def merge_assets(db: Session, keeper: MediaAsset, loser: MediaAsset, candidate_id: Optional[int] = None) -> None:
     '''
     Merge `loser` into `keeper`: re-point every reference, delete the loser row and move its file to the trash.
+    With a candidate_id (a manual decision), everything changed is saved so undo_last_decision can restore it.
     Commits. Caller-made changes in the same session are committed with it.
     '''
     if keeper.id == loser.id:
         raise ValueError('Cannot merge an asset into itself')
 
+    # Flush first so a candidate the caller just marked resolved is not treated as pending
+    db.flush()
     keeper_id, loser_id = keeper.id, loser.id
     loser_file_path, keeper_file_path = loser.file_path, keeper.file_path
+    source = to_absolute_media_path(loser_file_path)
+    trash_path = None
+    if loser_file_path != keeper_file_path and source.exists():
+        trash_path = _unused_path(TRASH_DIR / to_relative_media_path(source))
+
+    fingerprint = db.get(MediaFingerprint, loser_id)
+    asset_id_columns = ('asset_a_id', 'asset_b_id', 'kept_asset_id')
+    loser_candidates = db.query(DedupCandidate).filter(
+        or_(*(getattr(DedupCandidate, column) == loser_id for column in asset_id_columns)),
+    ).all()
+    snapshot: dict[str, Any] = {
+        'loser': _row_values(loser),
+        'fingerprint': _row_values(fingerprint) if fingerprint else None,
+        'trash_path': to_relative_media_path(trash_path) if trash_path else None,
+        'keeper_id': keeper_id,
+        'keeper_media_type': keeper.media_type,
+        'repointed_post_media_ids': [],
+        'removed_post_media': [],
+        'thumbnail_post_ids': list(db.scalars(select(Post.id).where(Post.thumbnail_asset_id == loser_id))),
+        'profile_pic_creator_ids': list(db.scalars(select(Creator.id).where(Creator.profile_pic_asset_id == loser_id))),
+        'pending_candidates': [_row_values(c) for c in loser_candidates if c.status == DedupStatus.pending],
+        # Resolved candidates stay, but lose their reference to the loser (ON DELETE SET NULL)
+        'resolved_candidates': [
+            {'id': c.id, 'columns': [column for column in asset_id_columns if getattr(c, column) == loser_id]}
+            for c in loser_candidates if c.status != DedupStatus.pending
+        ],
+    }
 
     # PostMedia: re-point, unless the post already links the keeper (uq_post_media_asset)
     keeper_post_ids = set(db.scalars(select(PostMedia.post_id).where(PostMedia.media_asset_id == keeper_id)))
+    affected_post_ids = set(snapshot['thumbnail_post_ids'])
     for post_media in db.query(PostMedia).filter_by(media_asset_id=loser_id).all():
+        affected_post_ids.add(post_media.post_id)
         if post_media.post_id in keeper_post_ids:
+            snapshot['removed_post_media'].append(_row_values(post_media))
             db.delete(post_media)
         else:
+            snapshot['repointed_post_media_ids'].append(post_media.id)
             post_media.media_asset_id = keeper_id
             keeper_post_ids.add(post_media.post_id)
 
@@ -244,13 +306,14 @@ def merge_assets(db: Session, keeper: MediaAsset, loser: MediaAsset) -> None:
     if MEDIA_TYPE_PRIORITY.get(loser.media_type, 0) > MEDIA_TYPE_PRIORITY.get(keeper.media_type, 0):
         keeper.media_type = loser.media_type
 
-    # Flush first so a candidate the caller just marked resolved is not deleted as pending
+    if candidate_id is not None:
+        _save_last_decision(db, candidate_id, snapshot)
+
     db.flush()
     db.execute(delete(DedupCandidate).where(
         DedupCandidate.status == DedupStatus.pending,
         or_(DedupCandidate.asset_a_id == loser_id, DedupCandidate.asset_b_id == loser_id),
     ), execution_options={'synchronize_session': False})
-    db.flush()
     # Core delete so no ORM relationship cascade can fire. The DB cascades the fingerprint
     # and nulls the asset ids of resolved candidates.
     db.execute(delete(MediaAsset).where(MediaAsset.id == loser_id), execution_options={'synchronize_session': False})
@@ -258,11 +321,15 @@ def merge_assets(db: Session, keeper: MediaAsset, loser: MediaAsset) -> None:
     db.commit()
     db.expire_all()
 
-    if loser_file_path != keeper_file_path:
+    if trash_path:
         try:
-            _move_to_trash(loser_file_path)
+            _move_file(source, trash_path)
         except OSError as e:
             print(f'Merged asset {loser_id} into {keeper_id} but failed to trash {loser_file_path}: {e}')
+    _log(
+        f'{"MERGE" if candidate_id is not None else "AUTO-MERGE (identical bytes)"} kept #{keeper_id} "{keeper_file_path}", '
+        f'removed #{loser_id} "{loser_file_path}" -> "{snapshot["trash_path"]}", posts {sorted(affected_post_ids)}'
+    )
 
     # Assets that resembled the loser now need comparing against the keeper
     fingerprint = db.get(MediaFingerprint, keeper_id)
@@ -294,8 +361,8 @@ def count_pending_candidates(db: Session) -> int:
     return db.query(DedupCandidate).filter(_pending_filter()).count()
 
 
-def get_next_candidate(db: Session, exclude: list[int]) -> Optional[DedupCandidate]:
-    '''Next pending task: closest pair first, then oldest.'''
+def get_next_candidate(db: Session, exclude: list[int], prefer: Optional[int] = None) -> Optional[DedupCandidate]:
+    '''Next pending task: the `prefer` id if still pending, then closest pair first, then oldest.'''
     asset_loads = [
         selectinload(relationship).options(
             selectinload(MediaAsset.post_media_refs).selectinload(PostMedia.post).selectinload(Post.platform),
@@ -306,7 +373,7 @@ def get_next_candidate(db: Session, exclude: list[int]) -> Optional[DedupCandida
     query = db.query(DedupCandidate).options(*asset_loads).filter(_pending_filter())
     if exclude:
         query = query.filter(DedupCandidate.id.not_in(exclude))
-    return query.order_by(DedupCandidate.distance, DedupCandidate.id).first()
+    return query.order_by(DedupCandidate.id != (prefer or 0), DedupCandidate.distance, DedupCandidate.id).first()
 
 
 def resolve_candidate(
@@ -331,6 +398,7 @@ def resolve_candidate(
     candidate.resolved_at = datetime.now(timezone.utc)
     if action == 'distinct':
         candidate.status = DedupStatus.distinct
+        _save_last_decision(db, candidate.id, None)
         db.commit()
         return candidate
 
@@ -339,5 +407,138 @@ def resolve_candidate(
     keeper, loser = (candidate.asset_a, candidate.asset_b) if keep_asset_id == candidate.asset_a_id else (candidate.asset_b, candidate.asset_a)
     candidate.status = DedupStatus.merged
     candidate.kept_asset_id = keeper.id
-    merge_assets(db, keeper=keeper, loser=loser)
+    merge_assets(db, keeper=keeper, loser=loser, candidate_id=candidate.id)
     return candidate
+
+
+class UndoError(Exception):
+    '''The last decision can no longer be undone. The message is shown to the user.'''
+
+
+def _restore_merge(db: Session, snapshot: dict[str, Any]) -> int:
+    '''
+    Reverse merge_assets from its snapshot. Commits.
+
+    Returns:
+        Number of references that could not be restored because their post is gone.
+    '''
+    loser = dict(snapshot['loser'])
+    loser_id = loser['id']
+
+    # Find the file: normally in the trash, or still in place if moving it there had failed
+    original = to_absolute_media_path(loser['file_path'])
+    trashed = settings.MEDIA_ROOT_DIR / snapshot['trash_path'] if snapshot['trash_path'] else None
+    restored = original
+    if trashed and trashed.exists():
+        restored = _unused_path(original)
+        loser['file_path'] = to_relative_media_path(restored)
+    elif original.exists() and hash_file(original) == loser['checksum_sha256']:
+        trashed = None
+    else:
+        raise UndoError('Cannot undo: the removed file is no longer in the trash')
+
+    _insert_row(db, MediaAsset, loser)
+    if snapshot['fingerprint']:
+        _insert_row(db, MediaFingerprint, snapshot['fingerprint'])
+
+    # Rows deleted since the merge simply do not match, and are counted as missing
+    no_sync = {'synchronize_session': False}
+    done = db.execute(
+        update(PostMedia).where(PostMedia.id.in_(snapshot['repointed_post_media_ids'])).values(media_asset_id=loser_id),
+        execution_options=no_sync,
+    ).rowcount
+    done += db.execute(
+        update(Post).where(Post.id.in_(snapshot['thumbnail_post_ids'])).values(thumbnail_asset_id=loser_id),
+        execution_options=no_sync,
+    ).rowcount
+    done += db.execute(
+        update(Creator).where(Creator.id.in_(snapshot['profile_pic_creator_ids'])).values(profile_pic_asset_id=loser_id),
+        execution_options=no_sync,
+    ).rowcount
+    for post_media in snapshot['removed_post_media']:
+        if db.get(Post, post_media['post_id']):
+            done += _insert_row(db, PostMedia, post_media)
+    wanted = sum(len(snapshot[key]) for key in (
+        'repointed_post_media_ids', 'thumbnail_post_ids', 'profile_pic_creator_ids', 'removed_post_media',
+    ))
+    if wanted and not done:
+        raise UndoError('Cannot undo: the posts that used the removed image have been deleted')
+
+    db.execute(
+        update(MediaAsset).where(MediaAsset.id == snapshot['keeper_id']).values(media_type=snapshot['keeper_media_type']),
+        execution_options=no_sync,
+    )
+    for candidate in snapshot['resolved_candidates']:
+        db.execute(
+            update(DedupCandidate).where(DedupCandidate.id == candidate['id']).values({column: loser_id for column in candidate['columns']}),
+            execution_options=no_sync,
+        )
+    for candidate in snapshot['pending_candidates']:
+        other_id = candidate['asset_b_id'] if candidate['asset_a_id'] == loser_id else candidate['asset_a_id']
+        if other_id and db.get(MediaAsset, other_id):
+            _insert_row(db, DedupCandidate, candidate)
+
+    # File before commit: a failed move must leave the merge as it was
+    if trashed:
+        _move_file(trashed, restored)
+    try:
+        db.commit()
+    except Exception:
+        if trashed:
+            _move_file(restored, trashed)
+        raise
+    _log(f'UNDO restored #{loser_id} "{loser["file_path"]}", separate from #{snapshot["keeper_id"]} again')
+    return wanted - done
+
+
+def undo_last_decision(db: Session, candidate_id: int) -> tuple[Optional[int], int]:
+    '''
+    Undo the last manual decision and reopen its task. Commits.
+
+    Args:
+        candidate_id: The decision the user means to undo; refused if it is not the last one (e.g. a second tab)
+
+    Returns:
+        (id of the reopened task or None if the kept image is gone, number of references that could not be restored)
+
+    Raises:
+        UndoError: it cannot be undone (anymore)
+    '''
+    decision = db.query(DedupLastDecision).with_for_update().first()
+    if decision is None or decision.candidate_id != candidate_id:
+        raise UndoError('Only the last decision can be undone')
+
+    snapshot = decision.merge_snapshot
+    try:
+        db.delete(decision)
+        db.execute(
+            update(DedupCandidate).where(DedupCandidate.id == candidate_id)
+            .values(status=DedupStatus.pending, kept_asset_id=None, resolved_at=None),
+            execution_options={'synchronize_session': False},
+        )
+        db.flush()
+        db.expire_all()
+        missing = 0
+        if snapshot:
+            missing = _restore_merge(db, snapshot)
+            db.expire_all()
+            # If the keeper's own posts were deleted since the merge, only the re-pointed references kept it alive
+            keeper = db.get(MediaAsset, snapshot['keeper_id'])
+            if keeper:
+                keeper_label = f'#{keeper.id} "{keeper.file_path}"'
+                if delete_orphaned_media_files(db, [keeper]):
+                    _log(f'UNDO deleted {keeper_label}, no longer used by any post')
+                db.flush()
+                db.expire_all()
+        candidate = db.get(DedupCandidate, candidate_id)
+        reopened = candidate is not None and candidate.asset_a_id is not None and candidate.asset_b_id is not None
+        if not snapshot and not reopened:
+            raise UndoError('Cannot undo: one of the images has been deleted')
+        db.commit()
+    except UndoError:
+        # Permanent: drop the record so undo is no longer offered
+        db.rollback()
+        db.query(DedupLastDecision).filter_by(candidate_id=candidate_id).delete()
+        db.commit()
+        raise
+    return candidate_id if reopened else None, missing

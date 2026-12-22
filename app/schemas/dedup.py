@@ -33,8 +33,26 @@ class DedupCandidateResponse(BaseModel):
     asset_b: DedupAsset
 
 
+class DedupLastDecisionResponse(BaseModel):
+    '''The decision that can currently be undone.'''
+    candidate_id: int
+    action: Literal['merge', 'distinct']
+    kept_width: Optional[int] = None
+    kept_height: Optional[int] = None
+
+
 class DedupStatsResponse(BaseModel):
     pending: int
+    last_decision: Optional[DedupLastDecisionResponse]
+
+
+class DedupUndoRequest(BaseModel):
+    candidate_id: int
+
+
+class DedupUndoResponse(DedupStatsResponse):
+    reopened_id: Optional[int]
+    missing: int  # References not restored because their post was deleted
 
 
 class DedupResolveRequest(BaseModel):

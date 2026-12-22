@@ -4,15 +4,18 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.db import SessionDep
-from app.models import MediaAsset, MediaFingerprint
+from app.models import DedupLastDecision, MediaAsset, MediaFingerprint
 from app.schemas.dedup import (
     DedupAsset,
     DedupCandidateResponse,
+    DedupLastDecisionResponse,
     DedupPostRef,
     DedupResolveRequest,
     DedupStatsResponse,
+    DedupUndoRequest,
+    DedupUndoResponse,
 )
-from app.utils.dedup import count_pending_candidates, get_next_candidate, resolve_candidate, suggest_keeper
+from app.utils.dedup import UndoError, count_pending_candidates, get_next_candidate, resolve_candidate, suggest_keeper, undo_last_decision
 
 
 router = APIRouter()
@@ -46,20 +49,35 @@ def _asset_response(asset: MediaAsset, fingerprint: Optional[MediaFingerprint]) 
 
 
 def _pending_stats(db: Session) -> DedupStatsResponse:
-    return DedupStatsResponse(pending=count_pending_candidates(db))
+    decision = db.query(DedupLastDecision).first()
+    last_decision = None
+    if decision:
+        snapshot = decision.merge_snapshot
+        kept = db.get(MediaFingerprint, snapshot['keeper_id']) if snapshot else None
+        last_decision = DedupLastDecisionResponse(
+            candidate_id=decision.candidate_id,
+            action='merge' if snapshot else 'distinct',
+            kept_width=kept.width if kept else None,
+            kept_height=kept.height if kept else None,
+        )
+    return DedupStatsResponse(pending=count_pending_candidates(db), last_decision=last_decision)
 
 
 @router.get('/dedup/stats')
 def dedup_stats(db: SessionDep) -> DedupStatsResponse:
-    '''Number of pending dedup tasks.'''
+    '''Number of pending dedup tasks, and the decision that can be undone.'''
     return _pending_stats(db)
 
 
 @router.get('/dedup/next', response_model=DedupCandidateResponse, responses={204: {'description': 'No pending tasks'}})
-def next_dedup_candidate(db: SessionDep, exclude: str = Query('', description='Comma-separated candidate ids to skip')):
+def next_dedup_candidate(
+    db: SessionDep,
+    exclude: str = Query('', description='Comma-separated candidate ids to skip'),
+    prefer: Optional[int] = Query(None, description='Candidate id to return first if it is pending'),
+):
     '''The next pending dedup task, closest pair first.'''
     exclude_ids = [int(part) for part in exclude.split(',') if part.strip().isdigit()]
-    candidate = get_next_candidate(db, exclude_ids)
+    candidate = get_next_candidate(db, exclude_ids, prefer)
     if candidate is None:
         return Response(status_code=204)
 
@@ -73,6 +91,16 @@ def next_dedup_candidate(db: SessionDep, exclude: str = Query('', description='C
         asset_a=_asset_response(candidate.asset_a, fingerprint_a),
         asset_b=_asset_response(candidate.asset_b, fingerprint_b),
     )
+
+
+@router.post('/dedup/undo')
+def undo_dedup_decision(request: DedupUndoRequest, db: SessionDep) -> DedupUndoResponse:
+    '''Undo the last merge / not-duplicate decision and reopen its task.'''
+    try:
+        reopened_id, missing = undo_last_decision(db, request.candidate_id)
+    except UndoError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return DedupUndoResponse(**_pending_stats(db).model_dump(), reopened_id=reopened_id, missing=missing)
 
 
 @router.post('/dedup/{candidate_id}/resolve')

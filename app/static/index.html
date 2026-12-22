@@ -158,6 +158,10 @@
                     <h2>Dedup</h2>
                     <span class="dedup-remaining" id="dedup-remaining"></span>
                 </div>
+                <div class="dedup-notice" id="dedup-notice" style="display: none;">
+                    <span id="dedup-notice-text"></span>
+                    <button class="dedup-undo-btn" id="dedup-undo-btn">Undo <kbd>Z</kbd></button>
+                </div>
                 <div class="dedup-content">
                     <div class="dedup-empty" id="dedup-empty" style="display: none;">
                         <p>All caught up</p>
@@ -186,6 +190,7 @@
                                 <dt>Enter</dt><dd>Merge</dd>
                                 <dt>N</dt><dd>Not duplicate</dd>
                                 <dt>S</dt><dd>Skip</dd>
+                                <dt>Z</dt><dd>Undo last decision</dd>
                             </dl>
                         </aside>
                     </div>

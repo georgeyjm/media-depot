@@ -1,7 +1,8 @@
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models import Base, TimestampMixin
@@ -54,3 +55,16 @@ class DedupCandidate(Base, TimestampMixin):
 
     def __repr__(self) -> str:
         return f'<DedupCandidate {self.asset_a_id}~{self.asset_b_id}:{self.status}>'
+
+
+class DedupLastDecision(Base, TimestampMixin):
+    '''
+    The most recent manual dedup decision, so it can be undone. Holds at most one row (id 1):
+    each new decision replaces it, and undoing removes it.
+    '''
+    __tablename__ = 'dedup_last_decision'
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False, default=1)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey('dedup_candidates.id', ondelete='CASCADE'), nullable=False)
+    # Everything a merge changed (see merge_assets); None for a 'not duplicate' decision
+    merge_snapshot: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True), nullable=True)

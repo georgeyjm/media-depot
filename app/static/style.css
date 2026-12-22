@@ -1393,6 +1393,39 @@ td.job-row-details {
     font-size: 0.9rem;
 }
 
+.dedup-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 16px 32px 0;
+    padding: 8px 8px 8px 16px;
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+}
+
+.dedup-undo-btn {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.dedup-undo-btn:hover {
+    background: var(--bg-hover);
+}
+
+.dedup-undo-btn kbd {
+    margin-left: 4px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+}
+
 .dedup-content {
     flex: 1;
     min-height: 0;

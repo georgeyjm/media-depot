@@ -145,6 +145,12 @@ more specific media type (`live_photo > image > thumbnail`), deletes the loser r
 delete, and moves the loser's file to **`media/.trash/`** (empty it by hand). Resolved candidates
 are kept as history; their asset FKs are `SET NULL`.
 
+**Undo** (Z in the Dedup tab) covers the last decision only. `dedup_last_decision` holds a single row
+with a snapshot of everything the merge changed; `undo_last_decision` restores it and reopens the task
+(unless the keeper is then used by nothing, because its post was deleted since: it is deleted instead).
+If `merge_assets` ever changes something new, add it to the snapshot. Skips are undone client-side.
+Every merge and undo is appended to `media/dedup.log`, which tells where a trashed file came from.
+
 Videos are not handled yet - see `docs/video-dedup-plan.md`.
 
 ## Platform-Specific Notes
