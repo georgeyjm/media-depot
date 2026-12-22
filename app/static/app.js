@@ -21,6 +21,16 @@ const state = {
         expandedIds: new Set(),
         filters: { status: '', platform: '' },
     },
+    dedup: {
+        candidate: null,
+        keepId: null,
+        skipped: [],
+        busy: false,
+        revealHeld: false,
+        revealLatched: false,
+        difference: false,
+        zoom: { scale: 1, x: 0, y: 0 },
+    },
     platformsList: [],
     currentPost: null,
     currentMediaIndex: 0,
@@ -70,6 +80,20 @@ const elements = {
     jobDateTo: $('#job-date-to'),
     jobsRefreshBtn: $('#jobs-refresh-btn'),
 
+    // Dedup
+    dedupBadge: $('#dedup-badge'),
+    dedupRemaining: $('#dedup-remaining'),
+    dedupEmpty: $('#dedup-empty'),
+    dedupTask: $('#dedup-task'),
+    dedupStage: $('#dedup-stage'),
+    dedupLayers: $('#dedup-layers'),
+    dedupStageLabel: $('#dedup-stage-label'),
+    dedupWarning: $('#dedup-warning'),
+    dedupCards: $('#dedup-cards'),
+    dedupMergeBtn: $('#dedup-merge-btn'),
+    dedupDistinctBtn: $('#dedup-distinct-btn'),
+    dedupSkipBtn: $('#dedup-skip-btn'),
+
     // Media Modal
     mediaModal: $('#media-modal'),
     modalClose: $('#modal-close'),
@@ -100,6 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initDrawer();
     initLibrary();
     initJobs();
+    initDedup();
     initModals();
     initDeleteHandlers();
     loadTasksFromStorage();
@@ -110,6 +135,8 @@ document.addEventListener('DOMContentLoaded', () => {
         switchPage('library', false);
     } else if (path === '/jobs') {
         switchPage('jobs', false);
+    } else if (path === '/dedup') {
+        switchPage('dedup', false);
     }
     
     // Handle browser back/forward
@@ -179,6 +206,13 @@ function switchPage(page, updateUrl = true) {
     if (page === 'jobs' && state.jobs.items.length === 0) {
         loadJobs(true);
         if (state.platformsList.length === 0) loadPlatforms();
+    }
+
+    // Always fetch a fresh task: downloads keep adding them in the background
+    if (page === 'dedup') {
+        loadNextDedupTask();
+    } else {
+        refreshDedupBadge();
     }
 }
 
@@ -613,10 +647,10 @@ async function pollTask(taskId) {
         if (data.status === 'completed' || data.status === 'failed' || data.status === 'canceled') {
             stopPolling(taskId);
 
-            // Re-fetch post details if completed without thumbnail
-            // (Xiaohongshu falls back to first media item, which isn't available until download completes)
+            // Re-fetch post details: the thumbnail path can change during the download, when the
+            // first carousel image turns out to be the same file (or is the fallback thumbnail)
             const updatedTask = state.tasks.find((t) => t.id === taskId);
-            if (data.status === 'completed' && updatedTask?.postId && !updatedTask.thumbnailPath) {
+            if (data.status === 'completed' && updatedTask?.postId) {
                 fetchPostDetails(taskId, updatedTask.postId);
             }
         }
@@ -1359,6 +1393,337 @@ async function fetchAndShowPost(postId) {
         console.error('Failed to refresh post:', error);
         closeMediaModal();
     }
+}
+
+// ===== Dedup =====
+// One task = one pair of look-alike images. Image A is the base; B is overlaid on
+// exactly the same box and revealed while Space / the mouse button is held.
+const DEDUP_MAX_ZOOM = 32;
+
+function initDedup() {
+    const { dedupStage } = elements;
+
+    dedupStage.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); // No image dragging or text selection
+        setDedupReveal(true);
+    });
+    document.addEventListener('mouseup', () => setDedupReveal(false));
+    dedupStage.addEventListener('wheel', handleDedupWheel, { passive: false });
+    window.addEventListener('blur', () => setDedupReveal(false));
+
+    elements.dedupMergeBtn.addEventListener('click', () => resolveDedupTask('merge'));
+    elements.dedupDistinctBtn.addEventListener('click', () => resolveDedupTask('distinct'));
+    elements.dedupSkipBtn.addEventListener('click', skipDedupTask);
+    elements.dedupCards.addEventListener('click', handleDedupCardsClick);
+    elements.dedupEmpty.addEventListener('click', (e) => {
+        if (!e.target.closest('#dedup-revisit-btn')) return;
+        state.dedup.skipped = [];
+        loadNextDedupTask();
+    });
+
+    document.addEventListener('keydown', handleDedupKeyDown);
+    document.addEventListener('keyup', handleDedupKeyUp);
+
+    refreshDedupBadge();
+}
+
+function dedupKeysActive(e) {
+    if (state.currentPage !== 'dedup' || !state.dedup.candidate) return false;
+    if ($('.modal-overlay.active')) return false;
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    return !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
+}
+
+function handleDedupKeyDown(e) {
+    if (!dedupKeysActive(e)) return;
+    const key = e.key.toLowerCase();
+    if (e.repeat) {
+        if (key === ' ') e.preventDefault();
+        return;
+    }
+
+    const { candidate } = state.dedup;
+    switch (key) {
+        case ' ': setDedupReveal(true); break;
+        case 't': state.dedup.revealLatched = !state.dedup.revealLatched; renderDedupStage(); break;
+        case 'd': state.dedup.difference = !state.dedup.difference; renderDedupStage(); break;
+        case '0': resetDedupZoom(); renderDedupStage(); break;
+        case '1': case 'arrowleft': selectDedupKeeper(candidate.asset_a.id); break;
+        case '2': case 'arrowright': selectDedupKeeper(candidate.asset_b.id); break;
+        case 'enter': resolveDedupTask('merge'); break;
+        case 'n': resolveDedupTask('distinct'); break;
+        case 's': skipDedupTask(); break;
+        default: return;
+    }
+    // Also stops a focused button from being activated by Space/Enter
+    e.preventDefault();
+}
+
+function handleDedupKeyUp(e) {
+    if (e.key !== ' ' || state.currentPage !== 'dedup') return;
+    e.preventDefault();
+    setDedupReveal(false);
+}
+
+function setDedupReveal(held) {
+    if (state.dedup.revealHeld === held) return;
+    state.dedup.revealHeld = held;
+    renderDedupStage();
+}
+
+function resetDedupZoom() {
+    state.dedup.zoom = { scale: 1, x: 0, y: 0 };
+}
+
+function handleDedupWheel(e) {
+    if (!state.dedup.candidate) return;
+    e.preventDefault();
+    const rect = elements.dedupStage.getBoundingClientRect();
+    const zoom = state.dedup.zoom;
+    const cursorX = e.clientX - rect.left;
+    const cursorY = e.clientY - rect.top;
+
+    const scale = Math.min(DEDUP_MAX_ZOOM, Math.max(1, zoom.scale * Math.exp(-e.deltaY * 0.002)));
+    const ratio = scale / zoom.scale;
+    // Keep the point under the cursor fixed, and never pan past the image box edges
+    const clamp = (value, size) => Math.min(0, Math.max(size * (1 - scale), value));
+    zoom.x = clamp(cursorX - (cursorX - zoom.x) * ratio, rect.width);
+    zoom.y = clamp(cursorY - (cursorY - zoom.y) * ratio, rect.height);
+    zoom.scale = scale;
+    renderDedupStage();
+}
+
+function renderDedupStage() {
+    const { candidate, keepId, revealHeld, revealLatched, difference, zoom } = state.dedup;
+    if (!candidate) return;
+
+    const showB = revealHeld !== revealLatched;
+    const overlay = elements.dedupLayers.querySelector('.dedup-img-b');
+    overlay?.classList.toggle('visible', showB || difference);
+    overlay?.classList.toggle('difference', difference);
+
+    elements.dedupLayers.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`;
+    elements.dedupLayers.classList.toggle('pixelated', zoom.scale >= 4);
+
+    const shown = showB ? candidate.asset_b : candidate.asset_a;
+    let label = difference ? 'Difference A − B' : `${showB ? 'B' : 'A'}${shown.id === keepId ? ' · keep' : ''}`;
+    if (revealLatched && !difference) label += ' (flipped)';
+    if (zoom.scale > 1) label += ` · ${zoom.scale.toFixed(1)}×`;
+    elements.dedupStageLabel.textContent = label;
+    elements.dedupStageLabel.classList.toggle('is-b', showB && !difference);
+}
+
+function formatBytes(bytes) {
+    if (bytes == null) return '?';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function renderDedupCard(label, asset, isKeeper) {
+    const posts = asset.posts.map((ref) => {
+        const where = ref.is_thumbnail ? 'thumbnail' : `#${ref.position + 1}`;
+        return `
+            <li>
+                <button class="dedup-post-link" data-post-id="${ref.post_id}" title="Open post">
+                    <span class="dedup-post-platform">${escapeHtml(ref.platform)}</span>
+                    <span class="dedup-post-title">${escapeHtml(ref.title || 'Untitled')}</span>
+                    <span class="dedup-post-where">${where}</span>
+                </button>
+            </li>
+        `;
+    }).join('');
+
+    return `
+        <div class="dedup-card ${isKeeper ? 'keep' : ''}" data-asset-id="${asset.id}">
+            <div class="dedup-card-header">
+                <span class="dedup-card-label">${label}</span>
+                <span class="dedup-keep-tag">${isKeeper ? 'Keep' : 'Remove'}</span>
+            </div>
+            <div class="dedup-card-meta">
+                <span>${asset.width ?? '?'} × ${asset.height ?? '?'}</span>
+                <span>${formatBytes(asset.file_size)}</span>
+                <span>${escapeHtml(asset.file_format || '?')}</span>
+                <span>${escapeHtml(asset.media_type)}</span>
+            </div>
+            <ul class="dedup-posts">${posts || '<li class="muted">Not used by any post</li>'}</ul>
+        </div>
+    `;
+}
+
+function renderDedupCards() {
+    const { candidate, keepId } = state.dedup;
+    elements.dedupCards.innerHTML =
+        renderDedupCard('A', candidate.asset_a, candidate.asset_a.id === keepId) +
+        renderDedupCard('B', candidate.asset_b, candidate.asset_b.id === keepId) +
+        `<div class="dedup-distance">Hash distance ${candidate.distance} / 64</div>`;
+    const keepLabel = keepId === candidate.asset_a.id ? 'A' : 'B';
+    elements.dedupMergeBtn.textContent = `Duplicate — keep ${keepLabel}`;
+}
+
+function handleDedupCardsClick(e) {
+    const postLink = e.target.closest('[data-post-id]');
+    if (postLink) {
+        openPostModal(Number(postLink.dataset.postId));
+        return;
+    }
+    const card = e.target.closest('.dedup-card');
+    if (card) selectDedupKeeper(Number(card.dataset.assetId));
+}
+
+function selectDedupKeeper(assetId) {
+    state.dedup.keepId = assetId;
+    renderDedupCards();
+    renderDedupStage();
+}
+
+async function loadDedupImage(asset) {
+    const img = new Image();
+    img.draggable = false;
+    img.alt = '';
+    img.src = `/media/${asset.file_path}`;
+    try {
+        await img.decode();
+    } catch {
+        // Broken file: still shown (as broken) so the user can decide
+    }
+    return img;
+}
+
+async function loadNextDedupTask() {
+    const dedup = state.dedup;
+    if (dedup.busy) return;
+    dedup.busy = true;
+    elements.dedupTask.classList.add('loading');
+
+    try {
+        const params = new URLSearchParams();
+        if (dedup.skipped.length) params.set('exclude', dedup.skipped.join(','));
+        const response = await fetch(`/api/dedup/next?${params}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        if (response.status === 204) {
+            showDedupEmpty();
+        } else {
+            const candidate = await response.json();
+            // Decode both before showing, so the very first flip is instant
+            const [imgA, imgB] = await Promise.all([loadDedupImage(candidate.asset_a), loadDedupImage(candidate.asset_b)]);
+            showDedupTask(candidate, imgA, imgB);
+        }
+    } catch (err) {
+        console.error('Load dedup task error:', err);
+        showNotification('Failed to load dedup task', 'error');
+    } finally {
+        dedup.busy = false;
+        elements.dedupTask.classList.remove('loading');
+    }
+    refreshDedupBadge();
+}
+
+function showDedupTask(candidate, imgA, imgB) {
+    Object.assign(state.dedup, {
+        candidate,
+        keepId: candidate.suggested_keep_id,
+        revealHeld: false,
+        revealLatched: false,
+        difference: false,
+    });
+    resetDedupZoom();
+
+    imgA.className = 'dedup-img dedup-img-a';
+    imgB.className = 'dedup-img dedup-img-b';
+    elements.dedupLayers.replaceChildren(imgA, imgB);
+
+    let warning = '';
+    if (!imgA.naturalWidth || !imgB.naturalWidth) {
+        warning = `Image ${!imgA.naturalWidth ? 'A' : 'B'} failed to load`;
+    } else {
+        const ratioA = imgA.naturalWidth / imgA.naturalHeight;
+        const ratioB = imgB.naturalWidth / imgB.naturalHeight;
+        if (Math.abs(ratioA - ratioB) / Math.max(ratioA, ratioB) > 0.01) {
+            warning = `Aspect ratios differ (${ratioA.toFixed(3)} vs ${ratioB.toFixed(3)}): the images cannot line up exactly`;
+        }
+    }
+    elements.dedupWarning.textContent = warning;
+    elements.dedupWarning.style.display = warning ? 'block' : 'none';
+
+    elements.dedupEmpty.style.display = 'none';
+    elements.dedupTask.style.display = 'flex';
+    renderDedupCards();
+    renderDedupStage();
+}
+
+function showDedupEmpty() {
+    state.dedup.candidate = null;
+    elements.dedupLayers.replaceChildren();
+    elements.dedupTask.style.display = 'none';
+
+    const skipped = state.dedup.skipped.length;
+    elements.dedupEmpty.innerHTML = skipped
+        ? `<p>No more tasks for now</p>
+           <p class="muted">You skipped ${skipped} task${skipped === 1 ? '' : 's'}.</p>
+           <button class="btn-secondary" id="dedup-revisit-btn">Revisit skipped</button>`
+        : `<p>All caught up</p>
+           <p class="muted">New look-alike images are queued here as they are downloaded.</p>`;
+    elements.dedupEmpty.style.display = 'flex';
+}
+
+function skipDedupTask() {
+    const { candidate, busy } = state.dedup;
+    if (busy || !candidate) return;
+    state.dedup.skipped.push(candidate.id);
+    loadNextDedupTask();
+}
+
+async function resolveDedupTask(action) {
+    const dedup = state.dedup;
+    if (dedup.busy || !dedup.candidate) return;
+    dedup.busy = true;
+
+    try {
+        const response = await fetch(`/api/dedup/${dedup.candidate.id}/resolve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, keep_asset_id: action === 'merge' ? dedup.keepId : null }),
+        });
+        if (response.status === 409) {
+            showNotification('That task was already resolved');
+        } else if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+        } else {
+            updateDedupBadge((await response.json()).pending);
+        }
+    } catch (err) {
+        console.error('Resolve dedup task error:', err);
+        showNotification('Failed to resolve task', 'error');
+        dedup.busy = false;
+        return;
+    }
+
+    if (action === 'merge') {
+        // Merged files moved to the trash: cached library/job lists may point at them
+        state.posts.items = [];
+        state.jobs.items = [];
+    }
+    dedup.busy = false;
+    loadNextDedupTask();
+}
+
+async function refreshDedupBadge() {
+    try {
+        const response = await fetch('/api/dedup/stats');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        updateDedupBadge((await response.json()).pending);
+    } catch (err) {
+        console.error('Dedup stats error:', err);
+    }
+}
+
+function updateDedupBadge(pending) {
+    elements.dedupBadge.textContent = pending > 99 ? '99+' : String(pending);
+    elements.dedupBadge.style.display = pending > 0 ? 'flex' : 'none';
+    elements.dedupRemaining.textContent = pending > 0 ? `${pending} remaining` : '';
 }
 
 // ===== Modals =====

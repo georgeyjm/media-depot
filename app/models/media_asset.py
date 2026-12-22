@@ -24,8 +24,10 @@ class MediaAsset(Base, TimestampMixin):
 
     # Relationships
     post_media_refs: Mapped[list['PostMedia']] = relationship(back_populates='media_asset')
-    creator: Mapped[Optional['Creator']] = relationship(back_populates='profile_pic', cascade='all, delete-orphan')  # Profile pics
-    post: Mapped[Optional['Post']] = relationship(back_populates='thumbnail', cascade='all, delete-orphan')  # Post thumbnails
+    # No delete cascades: after dedup one asset can be the thumbnail/profile pic of many rows and a PostMedia at once.
+    # Orphaned assets are cleaned up explicitly by delete_orphaned_media_files.
+    profile_pic_of_creators: Mapped[list['Creator']] = relationship(back_populates='profile_pic')
+    thumbnail_of_posts: Mapped[list['Post']] = relationship(back_populates='thumbnail')
     
     # Constraints and indexes
     __table_args__ = (

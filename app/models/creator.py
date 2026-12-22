@@ -23,7 +23,7 @@ class Creator(Base, TimestampMixin, MetadataJSONMixin):
     # Relationships
     platform: Mapped['Platform'] = relationship(back_populates='creators')
     posts: Mapped[list['Post']] = relationship(back_populates='creator', cascade='all, delete-orphan')
-    profile_pic: Mapped['MediaAsset'] = relationship(back_populates='creator', single_parent=True, cascade='all, delete-orphan')
+    profile_pic: Mapped[Optional['MediaAsset']] = relationship(back_populates='profile_pic_of_creators')
     
     # Constraints and indexes
     __table_args__ = (

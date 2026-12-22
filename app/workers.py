@@ -8,6 +8,7 @@ from app.models import Job
 from app.models.enums import JobStatus
 from app.handlers import get_handler_from_share
 from app.utils.db import get_or_create_post_by_platform_info
+from app.utils.dedup import index_post_assets
 
 
 def process_download_job(job_id: int) -> None:
@@ -67,7 +68,14 @@ def process_download_job(job_id: int) -> None:
         post_medias = handler.download(db=db, post=post)
         job.status = JobStatus.completed
         db.commit()
-        
+
+        # Dedup indexing must never fail (or retry) a completed download
+        try:
+            index_post_assets(db=db, post=post)
+        except Exception as e:
+            db.rollback()
+            print(f'Dedup indexing failed for post {post.id}: {type(e).__name__}: {e}')
+
     except Exception as e:
         # Store error for debugging and track retry attempts
         db.rollback()

@@ -29,13 +29,15 @@ app/
 │   ├── post_media.py    # Join table: Post ↔ MediaAsset
 │   ├── creator.py
 │   ├── job.py
+│   ├── dedup.py         # MediaFingerprint, DedupCandidate
 │   └── enums.py
 ├── schemas/           # Pydantic schemas
 ├── utils/
 │   ├── download.py    # Core download logic
 │   ├── db.py          # Database helpers
+│   ├── dedup.py       # Fingerprinting, candidate queue, asset merging
 │   └── cookies.py     # Cookie management
-├── routers/           # FastAPI route modules (downloads, posts, media)
+├── routers/           # FastAPI route modules (downloads, posts, media, jobs, dedup)
 ├── static/            # Frontend (plain HTML/CSS/JS, no build step)
 ├── main.py           # FastAPI app entry point
 └── workers.py        # RQ worker task definitions
@@ -46,6 +48,7 @@ scripts/
 ├── refresh_cookies.py # HOST-side: browser -> .cache/cookies.txt + Douyin cookie
 ├── setup_douyin.sh    # One-time seeding of the Douyin service state
 ├── import_dump.sh     # Restore a pg_dump into the compose database
+├── dedup_backfill.py  # Dedup-index the existing library (one-off)
 └── verify_import.py   # Schema drift + missing media check
 ```
 
@@ -88,6 +91,9 @@ Post (1) ──→ (1) Job
 ```
 
 **Important:** `MediaAsset` is deduplicated by `checksum_sha256` - same file is never stored twice.
+One `MediaAsset` can back many `PostMedia` rows *and* be the thumbnail of several posts at once,
+so `MediaAsset`'s relationships (`post_media_refs`, `thumbnail_of_posts`, `profile_pic_of_creators`)
+carry **no delete cascades**. Orphans are removed explicitly by `delete_orphaned_media_files`.
 
 ### 3. Download Flow
 
@@ -112,6 +118,34 @@ download_file(url, download_dir, filename, use_cookies, chunk_size)
 - **Resume support**: Downloads can resume from partial files using HTTP Range requests
 - **Cookie handling**: Netscape-format cookie file at `~/.crawler/cookies.txt`
 - **Deduplication**: Files are deduplicated by SHA256 checksum
+
+### 4. Deduplication
+
+See `app/utils/dedup.py`. Two tiers:
+
+- **Identical bytes** are merged automatically: at ingest in `get_or_create_media_asset`
+  (the fresh copy is unlinked), and again in `index_asset` to catch two workers racing.
+  Exception at ingest: when the new copy has a more specific role (`MEDIA_TYPE_PRIORITY` in
+  `app/models/enums.py`), it wins the asset's type *and* file. XHS/Douyin carousel image 0 is
+  often byte-identical to the post's thumbnail, which downloads first; the asset becomes
+  `image` and keeps the `_0` file in the post folder, and the thumbnail copy is deleted.
+- **Visually similar images** (`image`, `live_photo`, `thumbnail`; pHash Hamming distance
+  ≤ `DEDUP_PHASH_THRESHOLD`, default 12) are *never* merged automatically. Each pair becomes a
+  `DedupCandidate(pending)` task, resolved one at a time in the Dedup tab (`/dedup`):
+  merge (keep one) or "not duplicate" (sticky - the pair is never re-queued).
+  A thumbnail with fewer pixels than its match never forms a task: it is a rendition of its
+  post's image, and merging would make the library grid load full-size files.
+
+`process_download_job` calls `index_post_assets` after a job completes (failures are logged,
+never fail the job). For the existing library run once:
+`docker compose exec worker uv run scripts/dedup_backfill.py` (`--rescan` after raising the threshold).
+
+`merge_assets(keeper, loser)` re-points PostMedia/thumbnails/profile pics, gives the keeper the
+more specific media type (`live_photo > image > thumbnail`), deletes the loser row with a Core
+delete, and moves the loser's file to **`media/.trash/`** (empty it by hand). Resolved candidates
+are kept as history; their asset FKs are `SET NULL`.
+
+Videos are not handled yet - see `docs/video-dedup-plan.md`.
 
 ## Platform-Specific Notes
 
@@ -281,39 +315,31 @@ against the live schema and lists columns that must be added by hand.
 
 ## Known Issues & Gotchas
 
-### 1. Thumbnail vs Post Media Checksum Conflicts
-
-**Issue:** When thumbnail has same checksum as post media asset, the post media gets deleted/ignored because it's downloaded later.
-
-**Desired behavior:** Prioritize post media assets over thumbnails.
-
-**Current workaround:** None implemented yet.
-
-### 2. XHS Time-Limited URLs
+### 1. XHS Time-Limited URLs
 
 **Issue:** `urlDefault` URLs from XHS API expire within minutes, causing 404s during download.
 
 **Solution:** Prefer `fileId`-based URLs which are stable. Skip thumbnails if only `urlDefault` is available.
 
-### 3. gallery-dl Output Suppression
+### 2. gallery-dl Output Suppression
 
 **Issue:** `DataJob` prints verbose JSON output to stdout by default.
 
 **Solution:** Pass `file=None` to constructor: `DataJob(url, file=None)`
 
-### 4. URL Length Limits
+### 3. URL Length Limits
 
 **Issue:** Instagram/social media CDN URLs with signatures can exceed VARCHAR(1000).
 
 **Solution:** Use `Text` type for `MediaAsset.url` column (already fixed).
 
-### 5. Download Resume Edge Cases
+### 4. Download Resume Edge Cases
 
 **Issue:** If server doesn't send `Accept-Ranges: bytes`, resume is disabled and variables may not be set.
 
 **Debug approach:** Add logging before line 504-512 in `app/utils/download.py` to trace request flow.
 
-### 6. XHS CDN Accept-Encoding Rejection
+### 5. XHS CDN Accept-Encoding Rejection
 
 **Issue:** XHS CDN returns 404 errors when certain Accept-Encoding values are sent, even though HEAD requests succeed with 200.
 
