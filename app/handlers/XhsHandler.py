@@ -22,7 +22,9 @@ class XhsHandler(BaseHandler):
     PLATFORM_NAME = 'xhs'
     PLATFORM_DISPLAY_NAME = '小红书'
     FULL_URL_PATTERNS = (
-        r'https?://(?:www\.)?xiaohongshu\.com/([a-zA-Z]+)/(?:[a-zA-Z]+/)?([a-zA-Z0-9]+)/?\??',
+        # The query string must be kept: without its xsec_token, XHS redirects to a 404 page.
+        # It is matched as ASCII only, since share texts may continue in Chinese without a space.
+        r'https?://(?:www\.)?(?:xiaohongshu|rednote)\.com/([a-zA-Z]+)/(?:[a-zA-Z]+/)?([a-zA-Z0-9]+)/?(?:\?[a-zA-Z0-9_\-.~%&=+/]*)?',
     )
     SHORT_URL_PATTERNS = (
         # Share URL
@@ -33,6 +35,11 @@ class XhsHandler(BaseHandler):
     API_ROOT = settings.xhs_api_root
     XHS_PHOTO_ROOT = 'https://ci.xiaohongshu.com/'
     XHS_VIDEO_ROOT = 'https://sns-video-bd.xhscdn.com/'
+
+    def _is_404_page(self) -> bool:
+        assert self._resolved_url is not None, 'Page is not loaded yet'
+        # Depending on region, XHS redirects xiaohongshu.com to rednote.com
+        return re.search(r'(?:xiaohongshu|rednote)\.com/404/', self._resolved_url) is not None
 
     def extract_media_urls(self, post_type: PostType) -> list[str]:
         assert self._html is not None, 'Page is not loaded yet'
@@ -125,12 +132,12 @@ class XhsHandler(BaseHandler):
         '''Extract post metadata and information.'''
         assert self._resolved_url is not None and self._html is not None, 'Page is not loaded yet'
 
-        if 'xiaohongshu.com/404/' in self._resolved_url:
+        if self._is_404_page():
             # This doesn't actually mean the post is non-existent,
             # but Xhs does not allow web access to these posts
             # TODO: Need to find a workaround, or at least mark it.
             return None
-        if self._resolved_url.endswith('xiaohongshu.com') or self._resolved_url.endswith('xiaohongshu.com/explore'):
+        if re.search(r'(?:xiaohongshu|rednote)\.com(?:/explore)?$', self._resolved_url):
             # Post is non-existent
             return None
         
@@ -253,7 +260,7 @@ class XhsHandler(BaseHandler):
             api_response.raise_for_status()
             api_data = api_response.json()
             if '成功' not in api_data.get('message') or not api_data.get('data'):
-                if 'xiaohongshu.com/404/' in self._resolved_url:
+                if self._is_404_page():
                     # Post is non-existent
                     return None
                 print(f'XHS API did not return valid data: {api_data}')
