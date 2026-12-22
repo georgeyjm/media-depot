@@ -1445,6 +1445,14 @@ td.job-row-details {
     user-select: none;
 }
 
+.dedup-stage.zoomed {
+    cursor: grab;
+}
+
+.dedup-stage.dragging {
+    cursor: grabbing;
+}
+
 .dedup-layers {
     position: absolute;
     inset: 0;

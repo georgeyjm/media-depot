@@ -30,6 +30,7 @@ const state = {
         revealLatched: false,
         difference: false,
         zoom: { scale: 1, x: 0, y: 0 },
+        dragFrom: null, // Last cursor position while panning a zoomed-in image
     },
     platformsList: [],
     currentPost: null,
@@ -1406,11 +1407,26 @@ function initDedup() {
     dedupStage.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
         e.preventDefault(); // No image dragging or text selection
-        setDedupReveal(true);
+        // Zoomed in, the mouse pans (Space still reveals B); otherwise holding it reveals B
+        if (state.dedup.zoom.scale > 1) {
+            state.dedup.dragFrom = { x: e.clientX, y: e.clientY };
+            renderDedupStage();
+        } else {
+            setDedupReveal(true);
+        }
     });
-    document.addEventListener('mouseup', () => setDedupReveal(false));
+    // On document, so a drag continues when the cursor leaves the stage
+    document.addEventListener('mousemove', handleDedupDrag);
+    document.addEventListener('mouseup', () => {
+        // A drag may overlap with holding Space, which must keep revealing B
+        if (state.dedup.dragFrom) endDedupDrag();
+        else setDedupReveal(false);
+    });
     dedupStage.addEventListener('wheel', handleDedupWheel, { passive: false });
-    window.addEventListener('blur', () => setDedupReveal(false));
+    window.addEventListener('blur', () => {
+        endDedupDrag();
+        setDedupReveal(false);
+    });
 
     elements.dedupMergeBtn.addEventListener('click', () => resolveDedupTask('merge'));
     elements.dedupDistinctBtn.addEventListener('click', () => resolveDedupTask('distinct'));
@@ -1486,11 +1502,30 @@ function handleDedupWheel(e) {
 
     const scale = Math.min(DEDUP_MAX_ZOOM, Math.max(1, zoom.scale * Math.exp(-e.deltaY * 0.002)));
     const ratio = scale / zoom.scale;
-    // Keep the point under the cursor fixed, and never pan past the image box edges
-    const clamp = (value, size) => Math.min(0, Math.max(size * (1 - scale), value));
-    zoom.x = clamp(cursorX - (cursorX - zoom.x) * ratio, rect.width);
-    zoom.y = clamp(cursorY - (cursorY - zoom.y) * ratio, rect.height);
     zoom.scale = scale;
+    // Keep the point under the cursor fixed
+    panDedupTo(cursorX - (cursorX - zoom.x) * ratio, cursorY - (cursorY - zoom.y) * ratio);
+}
+
+function panDedupTo(x, y) {
+    const { zoom } = state.dedup;
+    // Never pan past the image box edges
+    const clamp = (value, size) => Math.min(0, Math.max(size * (1 - zoom.scale), value));
+    zoom.x = clamp(x, elements.dedupStage.clientWidth);
+    zoom.y = clamp(y, elements.dedupStage.clientHeight);
+    renderDedupStage();
+}
+
+function handleDedupDrag(e) {
+    const { dragFrom, zoom } = state.dedup;
+    if (!dragFrom) return;
+    state.dedup.dragFrom = { x: e.clientX, y: e.clientY };
+    panDedupTo(zoom.x + e.clientX - dragFrom.x, zoom.y + e.clientY - dragFrom.y);
+}
+
+function endDedupDrag() {
+    if (!state.dedup.dragFrom) return;
+    state.dedup.dragFrom = null;
     renderDedupStage();
 }
 
@@ -1505,6 +1540,8 @@ function renderDedupStage() {
 
     elements.dedupLayers.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`;
     elements.dedupLayers.classList.toggle('pixelated', zoom.scale >= 4);
+    elements.dedupStage.classList.toggle('zoomed', zoom.scale > 1);
+    elements.dedupStage.classList.toggle('dragging', state.dedup.dragFrom !== null);
 
     const shown = showB ? candidate.asset_b : candidate.asset_a;
     let label = difference ? 'Difference A − B' : `${showB ? 'B' : 'A'}${shown.id === keepId ? ' · keep' : ''}`;
@@ -1628,6 +1665,7 @@ function showDedupTask(candidate, imgA, imgB) {
         revealHeld: false,
         revealLatched: false,
         difference: false,
+        dragFrom: null,
     });
     resetDedupZoom();
 
