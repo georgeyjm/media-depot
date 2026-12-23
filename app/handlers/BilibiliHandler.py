@@ -2,6 +2,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -23,6 +24,8 @@ class BilibiliHandler(BaseHandler):
     PLATFORM_DISPLAY_NAME = 'BiliBili'
     FULL_URL_PATTERNS = (
         r'https?://(?:www\.)?bilibili\.com/video/(BV[a-zA-Z0-9]+)/?',
+        # Videos that are part of an event redirect here
+        r'https?://(?:www\.)?bilibili\.com/festival/[a-zA-Z0-9_-]+/?\?(?:[^#\s]*&)?bvid=(BV[a-zA-Z0-9]+)',
     )
     SHORT_URL_PATTERNS = ( # Share URL
         r'https?://(?:www\.)?b23\.tv/[a-zA-Z0-9]+',
@@ -34,6 +37,13 @@ class BilibiliHandler(BaseHandler):
     def __init__(self):
         super().__init__()
         self.client.headers['User-Agent'] = UserAgent.MAC_EDGE
+
+    def load(self, url: str) -> str:
+        # Festival pages are removed some time after the event, but the videos stay available.
+        # If the festival page still exists, the video page redirects to it.
+        if match := re.match(self.FULL_URL_PATTERNS[1], url):
+            url = f'https://www.bilibili.com/video/{match.group(1)}/'
+        return super().load(url)
 
     def extract_media_urls(self) -> list[str]:
         raise NotImplementedError
@@ -52,6 +62,9 @@ class BilibiliHandler(BaseHandler):
         if self._soup.select_one('.error-panel > .error-msg'):
             return None
         
+        if festival_match := re.match(self.FULL_URL_PATTERNS[1], self._resolved_url):
+            return self._extract_festival_info(festival_match.group(1))
+
         # Extract video-related info
         url = remove_query_params(self._resolved_url)
         post_type = self.get_post_type()
@@ -136,6 +149,36 @@ class BilibiliHandler(BaseHandler):
             thumbnail_url=thumbnail_url,
         )
     
+    def _extract_festival_info(self, bvid: str) -> PostInfo | None:
+        '''Extract post metadata from a festival page, which has a different layout and data than a video page.'''
+        initial_state = self._extract_initial_state()
+        video_info = initial_state.get('videoInfo')
+        if not video_info:
+            raise ValueError(f'Video data not found in festival page: {self._resolved_url}')
+        if video_info['bvid'] != bvid:
+            return None  # For unknown videos, the page shows another video of the festival instead
+
+        # The cover and profile picture are only in the list of all videos of the festival
+        episode = next((e for e in initial_state.get('sectionEpisodes') or [] if e.get('bvid') == bvid), {})
+        thumbnail_url = episode.get('cover')
+        if thumbnail_url:
+            thumbnail_url = re.sub(r'^(?:http:)?//', 'https://', thumbnail_url)
+
+        return PostInfo(
+            platform_post_id=bvid,
+            post_type=self.get_post_type(),
+            url=f'https://www.bilibili.com/video/{bvid}/',
+            share_url=self._current_url,
+            title=video_info['title'],
+            caption_text=video_info.get('desc') or None,
+            platform_created_at=datetime.fromtimestamp(video_info['pubdate'], tz=ZoneInfo('Asia/Shanghai')),
+            platform_account_id=str(video_info['upMid']),
+            username=video_info['upName'],
+            display_name=video_info['upName'],
+            profile_pic_url=(episode.get('author') or {}).get('face'),
+            thumbnail_url=thumbnail_url,
+        )
+
     # TODO: This can actually be a class method, or store post so it becomes an instance method
     def download(self, db: Session, post: Post) -> list[PostMedia]:
         '''Download all media from the post.
@@ -177,17 +220,23 @@ class BilibiliHandler(BaseHandler):
                 post_medias.append(self._link_video(db, post, file_path, url, i))
         return post_medias
 
+    def _extract_initial_state(self) -> dict[str, Any]:
+        '''Data embedded in the page as JavaScript. Empty if the page does not contain it.'''
+        assert self._html is not None, 'Page is not loaded yet'
+        match = re.search(r'window\.__INITIAL_STATE__\s*=\s*', self._html)
+        if not match:
+            return {}
+        initial_state, _ = json.JSONDecoder().raw_decode(self._html, match.end())
+        return initial_state
+
     def _extract_part_titles(self) -> list[str]:
         '''
         Titles of the parts (分P) of the video, in order. A regular video has one part.
         Empty if the page does not contain the list.
         '''
-        assert self._html is not None, 'Page is not loaded yet'
-        match = re.search(r'window\.__INITIAL_STATE__\s*=\s*', self._html)
-        if not match:
-            return []
-        initial_state, _ = json.JSONDecoder().raw_decode(self._html, match.end())
-        return [page['part'] for page in initial_state.get('videoData', {}).get('pages', [])]
+        initial_state = self._extract_initial_state()
+        video_data = initial_state.get('videoData') or initial_state.get('videoInfo') or {}  # Latter on festival pages
+        return [page['part'] for page in video_data.get('pages') or []]
 
     def _link_video(self, db: Session, post: Post, file_path: Path, url: str, position: int) -> PostMedia:
         media_asset = get_or_create_media_asset(db=db, media_asset_info=MediaAssetCreate(

@@ -204,6 +204,11 @@ part, in order; the viewer shows navigation arrows for any post with more than o
 downloaded, even if the link points to one (`?p=3`). Part names are in `post.metadata_['part_titles']`, by
 position. Collections (合集) have one BV ID per video, so only the shared video is downloaded.
 
+Some videos belong to an event and redirect to `/festival/<event>?bvid=...`, which has its own layout and data
+(`videoInfo` instead of `videoData`). The page shows *another* video of the event if it does not know the BV ID,
+so always compare it. Festival pages are removed some time after the event while the videos stay, so pasted festival
+links are loaded through, and posts store, the normal `/video/<BV ID>/` URL.
+
 ### Threads
 
 **Implementation:** Manual page scraping (yt-dlp and gallery-dl do not support Threads). No cookies needed.
