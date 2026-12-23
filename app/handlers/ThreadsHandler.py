@@ -49,6 +49,9 @@ class ThreadsHandler(BaseHandler):
     MEDIA_TYPE_CAROUSEL = 8
     MEDIA_TYPE_TEXT = 19
 
+    # Enough to fill a 9:16 library card at 2x
+    THUMBNAIL_MIN_SIZE = (450, 800)
+
     def __init__(self):
         super().__init__()
         # Without an HTML Accept header, Threads returns a page without the post data
@@ -85,6 +88,25 @@ class ThreadsHandler(BaseHandler):
 
     def _get_image_url(self, media: dict[str, Any]) -> str | None:
         return self._get_largest_url((media.get('image_versions2') or {}).get('candidates'))
+
+    def _get_thumbnail_url(self, media: dict[str, Any]) -> str | None:
+        '''
+        Get the smallest version of the image that still looks sharp in the library.
+        Falls back to the largest version if all are smaller than that.
+        '''
+        candidates = (media.get('image_versions2') or {}).get('candidates')
+        if not candidates:
+            return None
+        largest = max(candidates, key=lambda c: c['width'] * c['height'])
+        aspect_ratio = largest['width'] / largest['height']
+        min_width, min_height = self.THUMBNAIL_MIN_SIZE
+        suitable = [
+            c for c in candidates
+            if c['width'] >= min_width and c['height'] >= min_height
+            # Skip the square crops that are listed along with the resized versions
+            and abs(c['width'] / c['height'] / aspect_ratio - 1) < 0.02
+        ]
+        return min(suitable, key=lambda c: c['width'] * c['height'], default=largest)['url']
 
     def extract_media_urls(self, post_data: dict[str, Any]) -> list[dict[str, Any]]:
         '''
@@ -136,7 +158,7 @@ class ThreadsHandler(BaseHandler):
             username=user_data.get('username'),
             display_name=user_data.get('full_name'),
             profile_pic_url=user_data.get('profile_pic_url'),
-            thumbnail_url=self._get_image_url(post_data),
+            thumbnail_url=self._get_thumbnail_url(post_data),
         )
 
     def download(self, db: Session, post: Post) -> list[PostMedia]:

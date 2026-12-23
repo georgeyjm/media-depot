@@ -213,6 +213,8 @@ position. Collections (合集) have one BV ID per video, so only the shared vide
 - The page also embeds unrelated recommended posts (`relatedPosts`), so always match on the shortcode.
 - Deleted posts redirect to `/?error=invalid_post`; invalid `/share/` links return 200 without redirecting.
 - Text-only posts are saved with no media and `PostType.unknown`.
+- Each image comes in many sizes, including square crops. The thumbnail uses the smallest uncropped one that
+  fills a library card (`THUMBNAIL_MIN_SIZE`), so it is a separate, much smaller file than carousel image 0.
 
 ## Common Patterns
 
