@@ -28,9 +28,11 @@ class Post(Base, TimestampMixin, MetadataJSONMixin):
     # Relationships
     platform: Mapped['Platform'] = relationship(back_populates='posts')
     creator: Mapped['Creator'] = relationship(back_populates='posts')
-    media_items: Mapped[list['PostMedia']] = relationship(back_populates='post', cascade='all, delete-orphan')
+    media_items: Mapped[list['PostMedia']] = relationship(
+        back_populates='post', cascade='all, delete-orphan', order_by='(PostMedia.position, PostMedia.id)',
+    )
     jobs: Mapped[list['Job']] = relationship(back_populates='post', cascade='all, delete-orphan')
-    thumbnail: Mapped['MediaAsset'] = relationship(back_populates='post', single_parent=True, cascade='all, delete-orphan')
+    thumbnail: Mapped[Optional['MediaAsset']] = relationship(back_populates='thumbnail_of_posts')
     
     # Constraints and indexes
     __table_args__ = (

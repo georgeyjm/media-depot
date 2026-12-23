@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
 from app.models import Platform, Creator, Post, PostMedia, MediaAsset, Job
-from app.models.enums import JobStatus, MediaType
+from app.models.enums import MEDIA_TYPE_PRIORITY, JobStatus, MediaType
 from app.schemas.post import PostInfo
 from app.schemas.media_asset import MediaAssetCreate
 from app.utils.download import download_file, hash_file
@@ -236,12 +236,35 @@ def get_or_create_media_asset(db: Session, media_asset_info: MediaAssetCreate, c
     # Check if an entry with the same file path exists, or if an entry with the same checksum and size exists.
     media_asset = db.query(MediaAsset).filter_by(
         file_path=relative_path
-    ).first() or db.query(MediaAsset).filter_by(
+    ).first()
+    if media_asset:
+        return media_asset
+
+    media_asset = db.query(MediaAsset).filter_by(
         checksum_sha256=file_checksum,
         file_size=file_size,
-    ).first()
-
+    ).order_by(MediaAsset.id).first()
     if media_asset:
+        # Identical bytes already stored under another path. Normally the fresh copy is dropped,
+        # but a more specific role wins the asset's type *and* file: a carousel image identical
+        # to its post's (earlier downloaded) thumbnail keeps its own name in the post's folder.
+        existing_path = to_absolute_media_path(media_asset.file_path)
+        upgrade = MEDIA_TYPE_PRIORITY.get(media_asset_info.media_type, 0) > MEDIA_TYPE_PRIORITY.get(media_asset.media_type, 0)
+        keep_fresh_copy = upgrade or not existing_path.exists()
+        if upgrade:
+            media_asset.media_type = media_asset_info.media_type
+        if keep_fresh_copy:
+            media_asset.file_path = relative_path
+            media_asset.file_format = absolute_path.suffix.lstrip('.')
+            media_asset.url = media_asset_info.url or media_asset.url
+        if commit:
+            db.commit()
+        else:
+            db.flush()
+
+        stale_copy = existing_path if keep_fresh_copy else absolute_path
+        if stale_copy.exists():
+            stale_copy.unlink()
         return media_asset
 
     media_asset = MediaAsset(

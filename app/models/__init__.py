@@ -36,6 +36,8 @@ from app.models.post import Post
 from app.models.post_media import PostMedia
 from app.models.media_asset import MediaAsset
 from app.models.job import Job
+from app.models.dedup import MediaFingerprint, DedupCandidate, DedupLastDecision
+from app.models.app_setting import AppSetting
 
 __all__ = [
     'Base',
@@ -46,4 +48,8 @@ __all__ = [
     'PostMedia',
     'MediaAsset',
     'Job',
+    'MediaFingerprint',
+    'DedupCandidate',
+    'DedupLastDecision',
+    'AppSetting',
 ]

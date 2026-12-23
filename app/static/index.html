@@ -42,6 +42,13 @@
                         <line x1="3.5" y1="18" x2="20.5" y2="18"/>
                     </svg>
                 </a>
+                <a href="#" class="nav-item" data-page="dedup" title="Dedup">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <rect x="3" y="3" width="12" height="12" rx="1.5"/>
+                        <rect x="9" y="9" width="12" height="12" rx="1.5"/>
+                    </svg>
+                    <span class="task-count nav-badge" id="dedup-badge" style="display: none;">0</span>
+                </a>
             </div>
             <div class="nav-bottom">
                 <a href="#" class="nav-item" id="settings-btn" title="Settings">
@@ -144,6 +151,51 @@
                     </div>
                 </div>
             </section>
+
+            <!-- Dedup Page -->
+            <section class="page page-dedup" id="page-dedup">
+                <div class="library-header">
+                    <h2>Dedup</h2>
+                    <span class="dedup-remaining" id="dedup-remaining"></span>
+                </div>
+                <div class="dedup-notice" id="dedup-notice" style="display: none;">
+                    <span id="dedup-notice-text"></span>
+                    <button class="dedup-undo-btn" id="dedup-undo-btn">Undo <kbd>Z</kbd></button>
+                </div>
+                <div class="dedup-content">
+                    <div class="dedup-empty" id="dedup-empty" style="display: none;">
+                        <p>All caught up</p>
+                        <p class="muted">New look-alike images are queued here as they are downloaded.</p>
+                    </div>
+                    <div class="dedup-task" id="dedup-task" style="display: none;">
+                        <div class="dedup-stage" id="dedup-stage">
+                            <div class="dedup-layers" id="dedup-layers"></div>
+                            <div class="dedup-stage-label" id="dedup-stage-label">A</div>
+                            <div class="dedup-warning" id="dedup-warning" style="display: none;"></div>
+                        </div>
+                        <aside class="dedup-side">
+                            <div class="dedup-cards" id="dedup-cards"></div>
+                            <div class="dedup-actions">
+                                <button class="btn-primary" id="dedup-merge-btn">Duplicate — merge</button>
+                                <button class="btn-secondary" id="dedup-distinct-btn">Not duplicate</button>
+                                <button class="btn-secondary" id="dedup-skip-btn">Skip</button>
+                            </div>
+                            <dl class="dedup-keys">
+                                <dt>Space / hold mouse</dt><dd>Show B</dd>
+                                <dt>T</dt><dd>Flip and stay</dd>
+                                <dt>D</dt><dd>Difference view</dd>
+                                <dt>Scroll / 0</dt><dd>Zoom / reset</dd>
+                                <dt>Drag</dt><dd>Move around (when zoomed in)</dd>
+                                <dt>1 2 / ← →</dt><dd>Choose which to keep</dd>
+                                <dt>Enter</dt><dd>Merge</dd>
+                                <dt>N</dt><dd>Not duplicate</dd>
+                                <dt>S</dt><dd>Skip</dd>
+                                <dt>Z</dt><dd>Undo last decision</dd>
+                            </dl>
+                        </aside>
+                    </div>
+                </div>
+            </section>
         </main>
 
         <!-- Recent Tasks Drawer -->
@@ -243,21 +295,22 @@
                     <div class="setting-item">
                         <label for="theme-select">Theme</label>
                         <select id="theme-select">
+                            <option value="system">System</option>
                             <option value="light">Light</option>
                             <option value="dark">Dark</option>
                         </select>
                     </div>
                 </div>
                 <div class="settings-section">
-                    <h3>Download</h3>
+                    <h3>Dedup</h3>
                     <div class="setting-item">
-                        <label for="quality-select">Default Quality</label>
-                        <select id="quality-select">
-                            <option value="best">Best Available</option>
-                            <option value="1080p">1080p</option>
-                            <option value="720p">720p</option>
-                        </select>
+                        <label for="dedup-threshold">Max hash distance</label>
+                        <div class="setting-range">
+                            <input type="range" id="dedup-threshold" min="0" max="20" step="1">
+                            <output id="dedup-threshold-value" for="dedup-threshold"></output>
+                        </div>
                     </div>
+                    <p class="setting-hint">Pairs of images up to this distance are queued for review. Higher finds more altered copies, but also more images that only look alike.</p>
                 </div>
                 <div class="settings-section">
                     <h3>About</h3>

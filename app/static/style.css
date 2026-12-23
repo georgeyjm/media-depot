@@ -156,6 +156,15 @@ input, textarea, select {
     color: var(--accent);
 }
 
+.nav-item {
+    position: relative;
+}
+
+.nav-badge {
+    top: 2px;
+    right: 0;
+}
+
 /* ===== Main Content ===== */
 .main-content {
     flex: 1;
@@ -1315,6 +1324,30 @@ td.job-row-details {
     min-width: 140px;
 }
 
+.setting-range {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.setting-range input {
+    width: 160px;
+    accent-color: var(--accent);
+}
+
+.setting-range output {
+    min-width: 2ch;
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 0.9rem;
+}
+
+.setting-hint {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
 .about-text {
     font-size: 0.9rem;
     color: var(--text-secondary);
@@ -1366,6 +1399,343 @@ td.job-row-details {
 
 ::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
+}
+
+/* ===== Dedup Page ===== */
+.page-dedup {
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+}
+
+.page-dedup.active {
+    display: flex;
+}
+
+.dedup-remaining {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+}
+
+.dedup-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 16px 32px 0;
+    padding: 8px 8px 8px 16px;
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+}
+
+.dedup-undo-btn {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.dedup-undo-btn:hover {
+    background: var(--bg-hover);
+}
+
+.dedup-undo-btn kbd {
+    margin-left: 4px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+}
+
+.dedup-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    padding: 24px 32px;
+}
+
+.dedup-empty {
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 1.1rem;
+}
+
+.dedup-empty .muted,
+.dedup-posts .muted {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+}
+
+.dedup-empty .btn-secondary {
+    margin-top: 12px;
+}
+
+.dedup-task {
+    flex: 1;
+    min-height: 0;
+    gap: 24px;
+    transition: opacity var(--transition-fast) ease;
+}
+
+.dedup-task.loading {
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.dedup-stage {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background:
+        repeating-conic-gradient(var(--bg-tertiary) 0% 25%, var(--bg-secondary) 0% 50%) 0 0 / 24px 24px;
+    border: 1px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+}
+
+.dedup-stage.zoomed {
+    cursor: grab;
+}
+
+.dedup-stage.dragging {
+    cursor: grabbing;
+}
+
+.dedup-layers {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 0;
+}
+
+.dedup-layers.pixelated .dedup-img {
+    image-rendering: pixelated;
+}
+
+/* Both images fill the same box with the same fit, so equal-aspect images align
+   pixel for pixel regardless of their resolution */
+.dedup-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+.dedup-img-b {
+    opacity: 0;
+}
+
+.dedup-img-b.visible {
+    opacity: 1;
+}
+
+.dedup-img-b.difference {
+    mix-blend-mode: difference;
+}
+
+.dedup-stage-label {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    background: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    pointer-events: none;
+}
+
+.dedup-stage-label.is-b {
+    background: rgba(37, 99, 235, 0.85);
+}
+
+.dedup-warning {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warning);
+    color: #fff;
+    font-size: 0.85rem;
+    pointer-events: none;
+}
+
+.dedup-side {
+    width: 340px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+}
+
+.dedup-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.dedup-card {
+    padding: 14px 16px;
+    border: 2px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    cursor: pointer;
+    transition: border-color var(--transition-fast) ease;
+}
+
+.dedup-card:hover {
+    border-color: var(--text-muted);
+}
+
+.dedup-card.keep {
+    border-color: var(--success);
+}
+
+.dedup-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.dedup-card-label {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    font-size: 1.1rem;
+}
+
+.dedup-keep-tag {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--error);
+}
+
+.dedup-card.keep .dedup-keep-tag {
+    color: var(--success);
+}
+
+.dedup-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.dedup-posts {
+    list-style: none;
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.dedup-post-link {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    text-align: left;
+}
+
+.dedup-post-link:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.dedup-post-platform,
+.dedup-post-where {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.dedup-post-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dedup-distance {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    text-align: center;
+}
+
+.dedup-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.dedup-actions .btn-primary {
+    background: var(--accent);
+    color: var(--bg-primary);
+    padding: 12px 24px;
+    border-radius: 8px;
+    font-weight: 600;
+    transition: background var(--transition-fast) ease;
+}
+
+.dedup-actions .btn-primary:hover {
+    background: var(--accent-hover);
+}
+
+.dedup-keys {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 12px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.dedup-keys dt {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+}
+
+@media (max-width: 900px) {
+    .dedup-content {
+        padding: 16px;
+        overflow-y: auto;
+    }
+
+    .dedup-task {
+        flex-direction: column;
+    }
+
+    .dedup-stage {
+        flex: none;
+        height: 60vh;
+    }
+
+    .dedup-side {
+        width: 100%;
+        overflow: visible;
+    }
 }
 
 /* ===== Responsive ===== */

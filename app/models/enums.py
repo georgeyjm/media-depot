@@ -17,12 +17,28 @@ class MediaType(StrEnum):
     unknown = 'unknown'
 
 
+# When one asset serves two roles (same bytes, or a dedup merge), it takes the more
+# specific type: a live photo still stays paired with its live_video, and a carousel
+# item never ends up typed 'thumbnail'.
+MEDIA_TYPE_PRIORITY = {
+    MediaType.live_photo: 3,
+    MediaType.image: 2,
+    MediaType.thumbnail: 1,
+}
+
+
 class JobStatus(StrEnum):
     pending = 'pending'
     processing = 'processing'
     completed = 'completed'
     failed = 'failed'
     canceled = 'canceled'
+
+
+class DedupStatus(StrEnum):
+    pending = 'pending'
+    merged = 'merged'
+    distinct = 'distinct'
 
 
 # class ScrapeMethod(StrEnum):

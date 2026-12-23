@@ -39,6 +39,12 @@ class Settings(BaseSettings):
 
     JOB_RETRIES: int = 3
 
+    # Max Hamming distance (out of 64 bits) between two image pHashes for them to
+    # become a manual dedup task. Higher catches more watermarked/re-encoded copies
+    # but also more look-alikes that are actually different images.
+    # Only the default: the settings modal overrides it (app/utils/user_settings.py).
+    DEDUP_PHASH_THRESHOLD: int = 12
+
     @field_validator('MEDIA_ROOT_DIR', 'CACHE_DIR', 'COOKIES_FILE', mode='before')
     @classmethod
     def convert_to_path(cls, v):
