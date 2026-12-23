@@ -1,6 +1,6 @@
 # Media Depot - Project Guide for Claude
 
-A web application for crawling, downloading, storing, and managing media content from various social media platforms (Xiaohongshu/XHS, Instagram, Bilibili, Douyin).
+A web application for crawling, downloading, storing, and managing media content from various social media platforms (Xiaohongshu/XHS, Instagram, Bilibili, Douyin, Threads).
 
 ## Architecture Overview
 
@@ -21,7 +21,8 @@ app/
 │   ├── XhsHandler.py     # Xiaohongshu (小红书)
 │   ├── InsHandler.py     # Instagram
 │   ├── BilibiliHandler.py
-│   └── DouyinHandler.py
+│   ├── DouyinHandler.py
+│   └── ThreadsHandler.py
 ├── models/            # SQLAlchemy database models
 │   ├── platform.py
 │   ├── post.py
@@ -111,7 +112,7 @@ download_yt_dlp(url, download_dir, filename, cookies_file)
 download_gallery_dl(url, download_dir, filename, extractor, extra_options)
 ```
 
-**C. Direct HTTP download (for XHS images, thumbnails):**
+**C. Direct HTTP download (for XHS, Threads, thumbnails):**
 ```python
 download_file(url, download_dir, filename, use_cookies, chunk_size)
 ```
@@ -145,7 +146,8 @@ never fail the job). For the existing library run once:
 `merge_assets(keeper, loser)` re-points PostMedia/thumbnails/profile pics, gives the keeper the
 more specific media type (`live_photo > image > thumbnail`), deletes the loser row with a Core
 delete, and moves the loser's file to **`media/.trash/`** (empty it by hand). Resolved candidates
-are kept as history; their asset FKs are `SET NULL`.
+are kept as history; their asset FKs are `SET NULL`. When an asset is deleted for good instead
+(`delete_orphaned_media_files`), its candidates are deleted with it.
 
 **Undo** (Z in the Dedup tab) covers the last decision only. `dedup_last_decision` holds a single row
 with a snapshot of everything the merge changed; `undo_last_decision` restores it and reopens the task
@@ -189,6 +191,16 @@ Videos are not handled yet - see `docs/video-dedup-plan.md`.
 - Track downloaded files by replacing `job.out` with custom `_GalleryDlPathCollector`
 
 **Cookie requirement:** Instagram requires authentication cookies in `~/.crawler/cookies.txt`
+
+### Threads
+
+**Implementation:** Manual page scraping (yt-dlp and gallery-dl do not support Threads). No cookies needed.
+
+- The post JSON is embedded in a `<script type="application/json">` of the post page, but **only if the
+  request sends an HTML `Accept` header**. Without it the page still returns 200, just without the data.
+- The page also embeds unrelated recommended posts (`relatedPosts`), so always match on the shortcode.
+- Deleted posts redirect to `/?error=invalid_post`; invalid `/share/` links return 200 without redirecting.
+- Text-only posts are saved with no media and `PostType.unknown`.
 
 ## Common Patterns
 
@@ -448,3 +460,4 @@ Keep sample URLs for each platform for testing:
 - Instagram: `https://www.instagram.com/p/...` or `https://www.instagram.com/reel/...`
 - Bilibili: `https://www.bilibili.com/video/...`
 - Douyin: `https://www.douyin.com/video/...`
+- Threads: `https://www.threads.com/@user/post/...` or `https://www.threads.com/share/...`

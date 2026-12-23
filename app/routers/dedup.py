@@ -25,7 +25,7 @@ def _asset_response(asset: MediaAsset, fingerprint: Optional[MediaFingerprint]) 
     posts = [
         DedupPostRef(
             post_id=post_media.post.id,
-            title=post_media.post.title,
+            title=post_media.post.title or post_media.post.caption_text,
             platform=post_media.post.platform.display_name,
             position=post_media.position,
             is_thumbnail=False,
@@ -33,7 +33,7 @@ def _asset_response(asset: MediaAsset, fingerprint: Optional[MediaFingerprint]) 
         for post_media in asset.post_media_refs
     ]
     posts += [
-        DedupPostRef(post_id=post.id, title=post.title, platform=post.platform.display_name, position=None, is_thumbnail=True)
+        DedupPostRef(post_id=post.id, title=post.title or post.caption_text, platform=post.platform.display_name, position=None, is_thumbnail=True)
         for post in asset.thumbnail_of_posts
     ]
     return DedupAsset(

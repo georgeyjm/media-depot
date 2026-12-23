@@ -7,6 +7,7 @@ from app.handlers.BilibiliHandler import BilibiliHandler
 from app.handlers.DouyinHandler import DouyinHandler
 from app.handlers.XhsHandler import XhsHandler
 from app.handlers.InsHandler import InsHandler
+from app.handlers.ThreadsHandler import ThreadsHandler
 
 
 # List of all available handler classes
@@ -15,6 +16,7 @@ HANDLERS: list[Type[BaseHandler]] = [
     DouyinHandler,
     XhsHandler,
     InsHandler,
+    ThreadsHandler,
 ]
 
 
@@ -72,6 +74,7 @@ __all__ = [
     'DouyinHandler',
     'XhsHandler',
     'InsHandler',
+    'ThreadsHandler',
     'HANDLERS',
     'get_handler_from_share',
     'extract_url_from_share',

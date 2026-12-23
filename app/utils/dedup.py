@@ -518,7 +518,9 @@ def undo_last_decision(db: Session, candidate_id: int) -> tuple[Optional[int], i
         UndoError: it cannot be undone (anymore)
     '''
     decision = db.query(DedupLastDecision).with_for_update().first()
-    if decision is None or decision.candidate_id != candidate_id:
+    if decision is None:
+        raise UndoError('This decision can no longer be undone')
+    if decision.candidate_id != candidate_id:
         raise UndoError('Only the last decision can be undone')
 
     snapshot = decision.merge_snapshot

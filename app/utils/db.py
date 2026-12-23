@@ -3,11 +3,11 @@ from pathlib import Path
 from typing import Optional, Any
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import or_, desc
+from sqlalchemy import delete, desc, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
-from app.models import Platform, Creator, Post, PostMedia, MediaAsset, Job
+from app.models import Platform, Creator, Post, PostMedia, MediaAsset, Job, DedupCandidate
 from app.models.enums import MEDIA_TYPE_PRIORITY, JobStatus, MediaType
 from app.schemas.post import PostInfo
 from app.schemas.media_asset import MediaAssetCreate
@@ -520,6 +520,11 @@ def delete_orphaned_media_files(db: Session, media_assets: list[MediaAsset]) -> 
                     deleted_files.append(str(asset.file_path))
                     print(f'Deleted orphaned file: {file_path}')
 
+                # Its dedup entries mean nothing without it. (Merges delete assets separately and
+                # keep the entries, because undo needs them.)
+                db.execute(delete(DedupCandidate).where(
+                    or_(DedupCandidate.asset_a_id == asset.id, DedupCandidate.asset_b_id == asset.id),
+                ), execution_options={'synchronize_session': False})
                 # Delete MediaAsset record to avoid broken references
                 db.delete(asset)
 
@@ -527,8 +532,7 @@ def delete_orphaned_media_files(db: Session, media_assets: list[MediaAsset]) -> 
                 print(f'Failed to delete file {file_path}: {e}')
                 # Continue with other files even if one fails
 
-    # Commit all MediaAsset deletions
-    if deleted_files:
-        db.commit()
+    # Commit all MediaAsset deletions, including those whose file was already missing
+    db.commit()
 
     return deleted_files
