@@ -6,8 +6,8 @@ First retypes carousel items still typed 'thumbnail' (left by an older ingest
 dedup). Then, for every media asset: merge exact-byte duplicates automatically, fingerprint
 images/live-photo stills/thumbnails, and queue visually similar pairs as
 pending tasks for the Dedup tab. New downloads are indexed by the worker, so
-this is only needed once for the existing library (or after changing
-DEDUP_PHASH_THRESHOLD). Safe to re-run: fingerprinted assets are skipped and
+this is only needed once for the existing library. (Raising the sensitivity in
+the settings modal rescans by itself.) Safe to re-run: fingerprinted assets are skipped and
 pairs already decided are never re-queued.
 
 Usage:
@@ -26,12 +26,12 @@ from tqdm import tqdm
 
 from app.db import SessionLocal
 from app.models import MediaAsset, MediaFingerprint
-from app.utils.dedup import FINGERPRINT_ALGO, index_asset, queue_candidates, repair_thumbnail_typed_post_media
+from app.utils.dedup import FINGERPRINT_ALGO, index_asset, repair_thumbnail_typed_post_media, rescan_candidates
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--rescan', action='store_true', help='Re-run the candidate search for already-fingerprinted assets (e.g. after raising the threshold)')
+    parser.add_argument('--rescan', action='store_true', help='Re-run the candidate search for already-fingerprinted assets')
     args = parser.parse_args()
 
     db = SessionLocal()
@@ -56,9 +56,7 @@ def main() -> int:
             new_candidates += candidates
 
         if args.rescan:
-            fingerprints = db.query(MediaFingerprint).filter_by(algo=FINGERPRINT_ALGO).all()
-            for fingerprint in tqdm(fingerprints, desc='Rescanning', unit='image'):
-                new_candidates += queue_candidates(db, fingerprint.media_asset_id, fingerprint.phash)
+            new_candidates += rescan_candidates(db)
             db.commit()
 
         fingerprinted = db.query(MediaFingerprint).filter_by(algo=FINGERPRINT_ALGO).count()

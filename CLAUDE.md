@@ -30,14 +30,16 @@ app/
 │   ├── creator.py
 │   ├── job.py
 │   ├── dedup.py         # MediaFingerprint, DedupCandidate
+│   ├── app_setting.py   # Key/value settings changed in the UI
 │   └── enums.py
 ├── schemas/           # Pydantic schemas
 ├── utils/
 │   ├── download.py    # Core download logic
 │   ├── db.py          # Database helpers
 │   ├── dedup.py       # Fingerprinting, candidate queue, asset merging
+│   ├── user_settings.py # Settings editable in the UI
 │   └── cookies.py     # Cookie management
-├── routers/           # FastAPI route modules (downloads, posts, media, jobs, dedup)
+├── routers/           # FastAPI route modules (downloads, posts, media, jobs, dedup, user_settings)
 ├── static/            # Frontend (plain HTML/CSS/JS, no build step)
 ├── main.py           # FastAPI app entry point
 └── workers.py        # RQ worker task definitions
@@ -130,7 +132,7 @@ See `app/utils/dedup.py`. Two tiers:
   often byte-identical to the post's thumbnail, which downloads first; the asset becomes
   `image` and keeps the `_0` file in the post folder, and the thumbnail copy is deleted.
 - **Visually similar images** (`image`, `live_photo`, `thumbnail`; pHash Hamming distance
-  ≤ `DEDUP_PHASH_THRESHOLD`, default 12) are *never* merged automatically. Each pair becomes a
+  ≤ the threshold, default 12) are *never* merged automatically. Each pair becomes a
   `DedupCandidate(pending)` task, resolved one at a time in the Dedup tab (`/dedup`):
   merge (keep one) or "not duplicate" (sticky - the pair is never re-queued).
   A thumbnail with fewer pixels than its match never forms a task: it is a rendition of its
@@ -138,7 +140,7 @@ See `app/utils/dedup.py`. Two tiers:
 
 `process_download_job` calls `index_post_assets` after a job completes (failures are logged,
 never fail the job). For the existing library run once:
-`docker compose exec worker uv run scripts/dedup_backfill.py` (`--rescan` after raising the threshold).
+`docker compose exec worker uv run scripts/dedup_backfill.py`
 
 `merge_assets(keeper, loser)` re-points PostMedia/thumbnails/profile pics, gives the keeper the
 more specific media type (`live_photo > image > thumbnail`), deletes the loser row with a Core
@@ -150,6 +152,9 @@ with a snapshot of everything the merge changed; `undo_last_decision` restores i
 (unless the keeper is then used by nothing, because its post was deleted since: it is deleted instead).
 If `merge_assets` ever changes something new, add it to the snapshot. Skips are undone client-side.
 Every merge and undo is appended to `media/dedup.log`, which tells where a trashed file came from.
+
+**Threshold**: set in the settings modal; `DEDUP_PHASH_THRESHOLD` is only the default. Raising it rescans
+the library (`rescan_candidates`); lowering it hides open pairs beyond it without deleting them.
 
 Videos are not handled yet - see `docs/video-dedup-plan.md`.
 
@@ -311,6 +316,14 @@ The consequence: `create_all()` creates missing *tables* but never missing
 *columns*. After restoring an older dump, run
 `docker compose exec api uv run scripts/verify_import.py` - it diffs the models
 against the live schema and lists columns that must be added by hand.
+
+### Settings modal
+
+The theme is stored in the browser (`localStorage`). Everything else goes in `UserSettings`
+(`app/schemas/user_settings.py`), stored as key/value rows in `app_settings` and read with
+`get_user_settings(db)`, so api and workers see changes without a restart. To add one: a field in
+`UserSettings` and `UserSettingsUpdate`, and a control in the modal. Infrastructure config
+(URLs, hosts, cookies) stays in `.env`.
 
 ### Adding a new platform handler
 

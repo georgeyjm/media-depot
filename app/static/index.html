@@ -295,21 +295,22 @@
                     <div class="setting-item">
                         <label for="theme-select">Theme</label>
                         <select id="theme-select">
+                            <option value="system">System</option>
                             <option value="light">Light</option>
                             <option value="dark">Dark</option>
                         </select>
                     </div>
                 </div>
                 <div class="settings-section">
-                    <h3>Download</h3>
+                    <h3>Dedup</h3>
                     <div class="setting-item">
-                        <label for="quality-select">Default Quality</label>
-                        <select id="quality-select">
-                            <option value="best">Best Available</option>
-                            <option value="1080p">1080p</option>
-                            <option value="720p">720p</option>
-                        </select>
+                        <label for="dedup-threshold">Max hash distance</label>
+                        <div class="setting-range">
+                            <input type="range" id="dedup-threshold" min="0" max="20" step="1">
+                            <output id="dedup-threshold-value" for="dedup-threshold"></output>
+                        </div>
                     </div>
+                    <p class="setting-hint">Pairs of images up to this distance are queued for review. Higher finds more altered copies, but also more images that only look alike.</p>
                 </div>
                 <div class="settings-section">
                     <h3>About</h3>

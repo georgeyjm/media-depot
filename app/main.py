@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.db import engine, SessionLocal, healthcheck_db
 from app.models import Base
-from app.routers import downloads_router, posts_router, media_router, jobs_router, dedup_router
+from app.routers import downloads_router, posts_router, media_router, jobs_router, dedup_router, user_settings_router
 from app.handlers import initialize_platforms
 
 
@@ -87,6 +87,7 @@ app.include_router(downloads_router, prefix='/api')
 app.include_router(posts_router, prefix='/api')
 app.include_router(jobs_router, prefix='/api')
 app.include_router(dedup_router, prefix='/api')
+app.include_router(user_settings_router, prefix='/api')
 
 ### Media route (with automatic HEIF/AVIF conversion)
 

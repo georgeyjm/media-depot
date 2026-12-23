@@ -1324,6 +1324,30 @@ td.job-row-details {
     min-width: 140px;
 }
 
+.setting-range {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.setting-range input {
+    width: 160px;
+    accent-color: var(--accent);
+}
+
+.setting-range output {
+    min-width: 2ch;
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 0.9rem;
+}
+
+.setting-hint {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
 .about-text {
     font-size: 0.9rem;
     color: var(--text-secondary);

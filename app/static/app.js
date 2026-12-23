@@ -118,6 +118,8 @@ const elements = {
     settingsModal: $('#settings-modal'),
     settingsClose: $('#settings-close'),
     themeSelect: $('#theme-select'),
+    dedupThreshold: $('#dedup-threshold'),
+    dedupThresholdValue: $('#dedup-threshold-value'),
     
     // Thumbnail Preview
     thumbnailPreview: $('#thumbnail-preview'),
@@ -156,12 +158,18 @@ document.addEventListener('DOMContentLoaded', () => {
 // ===== Theme =====
 function initTheme() {
     const savedTheme = localStorage.getItem('theme') || 'light';
-    document.documentElement.setAttribute('data-theme', savedTheme);
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = (theme) => {
+        const resolved = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme;
+        document.documentElement.setAttribute('data-theme', resolved);
+    };
+    applyTheme(savedTheme);
     elements.themeSelect.value = savedTheme;
+    systemDark.addEventListener('change', () => applyTheme(elements.themeSelect.value));
     
     elements.themeSelect.addEventListener('change', (e) => {
         const theme = e.target.value;
-        document.documentElement.setAttribute('data-theme', theme);
+        applyTheme(theme);
         localStorage.setItem('theme', theme);
     });
 }
@@ -1901,6 +1909,17 @@ function initModals() {
     elements.settingsModal.addEventListener('click', (e) => {
         if (e.target === elements.settingsModal) closeSettingsModal();
     });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && elements.settingsModal.classList.contains('active')) closeSettingsModal();
+    });
+    elements.dedupThreshold.addEventListener('input', (e) => {
+        elements.dedupThresholdValue.textContent = e.target.value;
+    });
+    elements.dedupThreshold.addEventListener('change', async (e) => {
+        if (!await saveSetting({ dedup_threshold: Number(e.target.value) })) return;
+        refreshDedupBadge();
+        if (state.currentPage === 'dedup') loadNextDedupTask(state.dedup.candidate?.id);
+    });
 }
 
 async function openPostModal(postId) {
@@ -2085,6 +2104,41 @@ function closeMediaModal() {
 function openSettingsModal() {
     elements.settingsModal.classList.add('active');
     document.body.style.overflow = 'hidden';
+    loadSettings();
+}
+
+/** Show what is saved on the server. The control stays disabled until that is known. */
+async function loadSettings() {
+    elements.dedupThreshold.disabled = true;
+    try {
+        const response = await fetch('/api/settings');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const settings = await response.json();
+        elements.dedupThreshold.max = Math.max(20, settings.dedup_threshold);
+        elements.dedupThreshold.value = settings.dedup_threshold;
+        elements.dedupThresholdValue.textContent = settings.dedup_threshold;
+        elements.dedupThreshold.disabled = false;
+    } catch (err) {
+        console.error('Load settings error:', err);
+        showNotification('Failed to load settings', 'error');
+    }
+}
+
+async function saveSetting(change) {
+    try {
+        const response = await fetch('/api/settings', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(change),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return true;
+    } catch (err) {
+        console.error('Save setting error:', err);
+        showNotification('Failed to save setting', 'error');
+        loadSettings(); // Back to what is actually saved
+        return false;
+    }
 }
 
 function closeSettingsModal() {

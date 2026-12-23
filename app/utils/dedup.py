@@ -29,6 +29,7 @@ from app.models import Creator, DedupCandidate, DedupLastDecision, MediaAsset, M
 from app.models.enums import MEDIA_TYPE_PRIORITY, DedupStatus, MediaType
 from app.utils.db import delete_orphaned_media_files, to_absolute_media_path, to_relative_media_path
 from app.utils.download import hash_file
+from app.utils.user_settings import get_user_settings
 
 
 pillow_heif.register_heif_opener()
@@ -80,7 +81,7 @@ def find_similar_assets(db: Session, asset_id: int, phash: int) -> list[tuple[in
               AND NOT (a.media_type = 'thumbnail' AND f.width * f.height < s.pixels)
               AND NOT (s.media_type = 'thumbnail' AND s.pixels < f.width * f.height)
         '''),
-        {'phash': phash, 'algo': FINGERPRINT_ALGO, 'asset_id': asset_id, 'threshold': settings.DEDUP_PHASH_THRESHOLD},
+        {'phash': phash, 'algo': FINGERPRINT_ALGO, 'asset_id': asset_id, 'threshold': get_user_settings(db).dedup_threshold},
     ).all()
     return [(row.media_asset_id, row.distance) for row in rows]
 
@@ -105,6 +106,16 @@ def queue_candidates(db: Session, asset_id: int, phash: int) -> int:
     ]
     statement = insert(DedupCandidate).values(rows).on_conflict_do_nothing(constraint='uq_dedup_candidate_pair').returning(DedupCandidate.id)
     return len(db.execute(statement).all())
+
+
+def rescan_candidates(db: Session) -> int:
+    '''Repeat the candidate search for every fingerprinted asset, e.g. after raising the threshold. Does not commit.
+
+    Returns:
+        Number of new candidates.
+    '''
+    fingerprints = db.query(MediaFingerprint).filter_by(algo=FINGERPRINT_ALGO).all()
+    return sum(queue_candidates(db, fingerprint.media_asset_id, fingerprint.phash) for fingerprint in fingerprints)
 
 
 def find_exact_twin(db: Session, asset: MediaAsset) -> Optional[MediaAsset]:
@@ -349,16 +360,18 @@ def suggest_keeper(
     return asset_a if key(asset_a, fingerprint_a) >= key(asset_b, fingerprint_b) else asset_b
 
 
-def _pending_filter():
+def _pending_filter(db: Session):
+    '''Open tasks. Pairs beyond the current threshold (it was lowered) stay hidden until it is raised again.'''
     return and_(
         DedupCandidate.status == DedupStatus.pending,
         DedupCandidate.asset_a_id.is_not(None),
         DedupCandidate.asset_b_id.is_not(None),
+        DedupCandidate.distance <= get_user_settings(db).dedup_threshold,
     )
 
 
 def count_pending_candidates(db: Session) -> int:
-    return db.query(DedupCandidate).filter(_pending_filter()).count()
+    return db.query(DedupCandidate).filter(_pending_filter(db)).count()
 
 
 def get_next_candidate(db: Session, exclude: list[int], prefer: Optional[int] = None) -> Optional[DedupCandidate]:
@@ -370,7 +383,7 @@ def get_next_candidate(db: Session, exclude: list[int], prefer: Optional[int] = 
         )
         for relationship in (DedupCandidate.asset_a, DedupCandidate.asset_b)
     ]
-    query = db.query(DedupCandidate).options(*asset_loads).filter(_pending_filter())
+    query = db.query(DedupCandidate).options(*asset_loads).filter(_pending_filter(db))
     if exclude:
         query = query.filter(DedupCandidate.id.not_in(exclude))
     return query.order_by(DedupCandidate.id != (prefer or 0), DedupCandidate.distance, DedupCandidate.id).first()
