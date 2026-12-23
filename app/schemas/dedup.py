@@ -8,7 +8,7 @@ from app.models.enums import MediaType
 class DedupPostRef(BaseModel):
     '''A post that uses a media asset, as an item or as its thumbnail.'''
     post_id: int
-    title: Optional[str]
+    title: Optional[str]  # Falls back to the caption, like in the library
     platform: str
     position: Optional[int]  # None when the asset is only the post's thumbnail
     is_thumbnail: bool

@@ -6,7 +6,8 @@ First retypes carousel items still typed 'thumbnail' (left by an older ingest
 dedup). Then, for every media asset: merge exact-byte duplicates automatically, fingerprint
 images/live-photo stills/thumbnails, and queue visually similar pairs as
 pending tasks for the Dedup tab. New downloads are indexed by the worker, so
-this is only needed once for the existing library. (Raising the sensitivity in
+this is only needed once for the existing library. Also removes dedup entries whose
+images were both deleted (left by older versions). (Raising the sensitivity in
 the settings modal rescans by itself.) Safe to re-run: fingerprinted assets are skipped and
 pairs already decided are never re-queued.
 
@@ -21,11 +22,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from tqdm import tqdm
 
 from app.db import SessionLocal
-from app.models import MediaAsset, MediaFingerprint
+from app.models import DedupCandidate, MediaAsset, MediaFingerprint
 from app.utils.dedup import FINGERPRINT_ALGO, index_asset, repair_thumbnail_typed_post_media, rescan_candidates
 
 
@@ -59,11 +60,17 @@ def main() -> int:
             new_candidates += rescan_candidates(db)
             db.commit()
 
+        removed = db.execute(delete(DedupCandidate).where(
+            DedupCandidate.asset_a_id.is_(None), DedupCandidate.asset_b_id.is_(None),
+        )).rowcount
+        db.commit()
+
         fingerprinted = db.query(MediaFingerprint).filter_by(algo=FINGERPRINT_ALGO).count()
         print(f'Thumbnail-typed carousel items retyped: {retyped}')
         print(f'Exact-duplicate merges: {exact_merges}')
         print(f'Fingerprinted images:   {fingerprinted}')
         print(f'New dedup tasks:        {new_candidates}')
+        print(f'Leftover entries removed: {removed}')
         if errors:
             print(f'\n{len(errors)} asset(s) failed:')
             for error in errors:
