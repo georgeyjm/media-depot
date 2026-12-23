@@ -1244,6 +1244,30 @@ td.job-row-details {
     cursor: not-allowed;
 }
 
+.media-position {
+    position: relative;
+}
+
+/* Make room for the title below the arrows */
+.media-nav:has(.media-part-title:not(:empty)) {
+    bottom: 146px;
+}
+
+/* Out of the flow, so that the arrows stay in place whatever the title's length */
+.media-part-title {
+    position: absolute;
+    top: calc(100% + 16px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(480px, 80vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.7);
+}
+
 .media-counter {
     font-size: 0.9rem;
     color: rgba(255, 255, 255, 0.7);

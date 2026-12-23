@@ -116,36 +116,43 @@ def _fix_file_extension(file_path: Path) -> Path:
     return new_path
 
 
+def _yt_dlp_file_paths(info: dict[str, Any]) -> list[Path]:
+    '''Final paths of all files behind a yt-dlp result, in playlist order.'''
+    if 'entries' in info:
+        return [path for entry in info['entries'] for path in _yt_dlp_file_paths(entry)]
+    # Set by yt-dlp after merging and post-processing, also when the file had already been downloaded
+    return [Path(download['filepath']) for download in info['requested_downloads']]
+
+
 def download_yt_dlp(
     url: str,
-    download_dir: Path=settings.MEDIA_ROOT_DIR,
-    extra_options: dict[str, Any]={}
-    ) -> Path:
+    download_dir: Path = settings.MEDIA_ROOT_DIR,
+    extra_options: Optional[dict[str, Any]] = None,
+) -> list[Path]:
     '''
-    Download a video using yt-dlp.
+    Download a video, or every video of a playlist, using yt-dlp.
 
     Args:
-        url: The URL of the video to download.
-        download_dir: The directory to download the video to.
+        url: The URL of the video or playlist to download.
+        download_dir: The directory to download to.
         extra_options: Extra options to pass to yt-dlp.
-    
+
     Returns:
-        Path: The path to the downloaded video.
+        list[Path]: Paths to the downloaded videos, in playlist order.
     '''
-    # TODO: Multiple videos?
     cookie_file = _get_cookie_file()
     ydl_options = {
         'paths': {'home': str(download_dir)},  # Note yt_dlp will create the download_dir directory if it doesn't exist
-        'outtmpl': '[%(id)s] %(title)s.%(ext)s',
+        # Filenames are limited to 255 bytes, and a Chinese character takes 3
+        'outtmpl': '[%(id)s] %(title).200B.%(ext)s',
         'format': 'bestvideo+bestaudio/best',
-        'cookiefile': str(cookie_file),
+        'cookiefile': str(cookie_file) if cookie_file else None,
+        **(extra_options or {}),
     }
-    ydl_options.update(extra_options)
 
     with YoutubeDL(ydl_options) as ydl:
         info = ydl.extract_info(url, download=True)
-        file_path = ydl.prepare_filename(info)
-    return Path(file_path)
+    return _yt_dlp_file_paths(info)
 
 
 class _GalleryDlPathCollector:

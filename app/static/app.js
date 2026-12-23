@@ -110,6 +110,7 @@ const elements = {
     mediaPrev: $('#media-prev'),
     mediaNext: $('#media-next'),
     mediaCounter: $('#media-counter'),
+    mediaPartTitle: $('#media-part-title'),
     creatorAvatar: $('#creator-avatar'),
     creatorName: $('#creator-name'),
     postTitle: $('#post-title'),
@@ -2018,6 +2019,7 @@ function renderCurrentMedia() {
 
     // Update counter
     elements.mediaCounter.textContent = `${state.currentMediaIndex + 1} / ${displayableItems.length}`;
+    elements.mediaPartTitle.textContent = mediaItem.part_title || '';
 
     // Update nav buttons
     elements.mediaPrev.disabled = state.currentMediaIndex === 0;

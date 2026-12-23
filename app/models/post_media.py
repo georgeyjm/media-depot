@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlalchemy import ForeignKey, Integer, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,6 +34,12 @@ class PostMedia(Base, TimestampMixin):
     @property
     def file_path(self) -> str:
         return self.media_asset.file_path
+
+    @property
+    def part_title(self) -> Optional[str]:
+        '''Title of this item within the post, for videos with several parts (Bilibili).'''
+        part_titles = (self.post.metadata_ or {}).get('part_titles', [])
+        return part_titles[self.position] if self.position < len(part_titles) else None
 
     def __repr__(self) -> str:
         return f'<PostMedia {self.post_id} -> {self.media_asset_id}>'

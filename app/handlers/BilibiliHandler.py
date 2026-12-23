@@ -1,5 +1,7 @@
+import json
 import re
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -9,7 +11,7 @@ from app.db import Session
 from app.models import Post, PostMedia
 from app.models.enums import PostType, MediaType, UserAgent
 from app.schemas import PostInfo, MediaAssetCreate
-from app.utils.db import get_or_create_media_asset, link_post_media_asset
+from app.utils.db import get_or_create_media_asset, link_post_media_asset, to_absolute_media_path
 from app.utils.download import download_yt_dlp
 from app.utils.helpers import remove_query_params, unescape_unicode
 
@@ -26,6 +28,7 @@ class BilibiliHandler(BaseHandler):
         r'https?://(?:www\.)?b23\.tv/[a-zA-Z0-9]+',
         r'https?://(?:www\.)?bili2233\.cn/[a-zA-Z0-9]+',
     )
+    JOB_TIMEOUT = 6 * 60 * 60  # A video can have hundreds of parts
     CREATOR_URL_PATTERN = r'(?:https?:)?//space\.bilibili\.com/(\d+)'
 
     def __init__(self):
@@ -149,19 +152,47 @@ class BilibiliHandler(BaseHandler):
         if post.has_completed_job() and post.all_media_exists():
             return post.media_items
         
-        # TODO: Use post.url or share_url? When to add URL?
-        try:
-            assert self.DOWNLOAD_DIR is not None, 'Download directory is not set'
-            filepath = download_yt_dlp(url=post.url, download_dir=self.DOWNLOAD_DIR)
-        except Exception as e:
-            raise
-        media_asset_info = MediaAssetCreate(
-            media_type=MediaType.video,
-            url=post.url,
-            file_path=str(filepath),
-        )
-        media_asset = get_or_create_media_asset(db=db, media_asset_info=media_asset_info)
-        # TODO: Does not handle multiple media assets per post.
-        post_media = link_post_media_asset(db=db, post=post, media_asset=media_asset)
+        assert self.DOWNLOAD_DIR is not None, 'Download directory is not set'
+        part_titles = self._extract_part_titles()
+        if len(part_titles) <= 1:
+            file_paths = download_yt_dlp(url=post.url, download_dir=self.DOWNLOAD_DIR)
+            return [self._link_video(db, post, file_path, post.url, i) for i, file_path in enumerate(file_paths)]
 
-        return [post_media]
+        # Stored here rather than in extract_info, so that posts which already exist get it too
+        post.metadata_ = {**(post.metadata_ or {}), 'part_titles': part_titles}
+        db.commit()
+
+        # One part at a time, so that a retry continues where the last attempt stopped
+        downloaded = {
+            post_media.position: post_media for post_media in post.media_items
+            if to_absolute_media_path(post_media.file_path).exists()
+        }
+        post_medias = []
+        for i in range(len(part_titles)):
+            if i in downloaded:
+                post_medias.append(downloaded[i])
+                continue
+            url = f'{post.url}?p={i + 1}'
+            for file_path in download_yt_dlp(url=url, download_dir=self.DOWNLOAD_DIR):
+                post_medias.append(self._link_video(db, post, file_path, url, i))
+        return post_medias
+
+    def _extract_part_titles(self) -> list[str]:
+        '''
+        Titles of the parts (分P) of the video, in order. A regular video has one part.
+        Empty if the page does not contain the list.
+        '''
+        assert self._html is not None, 'Page is not loaded yet'
+        match = re.search(r'window\.__INITIAL_STATE__\s*=\s*', self._html)
+        if not match:
+            return []
+        initial_state, _ = json.JSONDecoder().raw_decode(self._html, match.end())
+        return [page['part'] for page in initial_state.get('videoData', {}).get('pages', [])]
+
+    def _link_video(self, db: Session, post: Post, file_path: Path, url: str, position: int) -> PostMedia:
+        media_asset = get_or_create_media_asset(db=db, media_asset_info=MediaAssetCreate(
+            media_type=MediaType.video,
+            url=url,
+            file_path=str(file_path),
+        ))
+        return link_post_media_asset(db=db, post=post, media_asset=media_asset, position=position)

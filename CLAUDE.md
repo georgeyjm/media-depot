@@ -70,6 +70,7 @@ PLATFORM_DISPLAY_NAME: str   # e.g., 'Xiaohongshu', 'Instagram'
 FULL_URL_PATTERNS: tuple     # Regex patterns for full URLs
 SHORT_URL_PATTERNS: tuple    # Regex patterns for short/share URLs
 USE_COOKIES: bool            # Whether platform requires auth cookies
+JOB_TIMEOUT: int             # Seconds a download job may take
 PLATFORM: Platform           # Set during initialization
 DOWNLOAD_DIR: Path           # Media download directory
 ```
@@ -102,9 +103,9 @@ carry **no delete cascades**. Orphans are removed explicitly by `delete_orphaned
 
 **Two main download paths:**
 
-**A. yt-dlp (for Bilibili, Douyin videos):**
+**A. yt-dlp (for Bilibili):** returns the paths of all downloaded files, also for playlists
 ```python
-download_yt_dlp(url, download_dir, filename, cookies_file)
+download_yt_dlp(url, download_dir, extra_options)
 ```
 
 **B. gallery-dl (for Instagram posts):**
@@ -191,6 +192,13 @@ Videos are not handled yet - see `docs/video-dedup-plan.md`.
 - Track downloaded files by replacing `job.out` with custom `_GalleryDlPathCollector`
 
 **Cookie requirement:** Instagram requires authentication cookies in `~/.crawler/cookies.txt`
+
+### Bilibili
+
+One BV ID can hold several videos (parts, 分P). They are one post of type `video` with one `PostMedia` per
+part, in order; the viewer shows navigation arrows for any post with more than one item. All parts are always
+downloaded, even if the link points to one (`?p=3`). Part names are in `post.metadata_['part_titles']`, by
+position. Collections (合集) have one BV ID per video, so only the shared video is downloaded.
 
 ### Threads
 

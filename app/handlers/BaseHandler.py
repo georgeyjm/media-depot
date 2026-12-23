@@ -23,6 +23,7 @@ class BaseHandler(ABC):
     SHORT_URL_PATTERNS: ClassVar[tuple[str, ...]] = ()
     CREATOR_URL_PATTERN: ClassVar[str] = ''
     USE_COOKIES: ClassVar[bool] = False
+    JOB_TIMEOUT: ClassVar[int] = 20 * 60  # Seconds a download job may take before it is stopped
     # Set during initialization
     PLATFORM: ClassVar[Optional[Platform]] = None
     DOWNLOAD_DIR: ClassVar[Optional[Path]] = None

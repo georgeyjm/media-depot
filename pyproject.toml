@@ -20,5 +20,5 @@ dependencies = [
     "rq>=2.6.1",
     "sqlalchemy>=2.0.45",
     "tqdm>=4.67.1",
-    "yt-dlp>=2025.12.8",
+    "yt-dlp>=2026.12.12",
 ]

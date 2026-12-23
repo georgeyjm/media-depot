@@ -27,6 +27,7 @@ class PostMediaResponse(PostMediaBase):
     id: int  # Required for delete operations
     media_type: MediaType
     file_path: str
+    part_title: str | None = None
     # media_asset: MediaAssetResponse
     # created_at: datetime
 
