@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db import SessionDep
 from app.models import Post, PostMedia
+from app.models.enums import MediaType
 from app.schemas import PlatformResponse, PostResponse, PostDetailedResponse
 from app.utils.db import get_platforms, get_partial_posts, get_post, delete_orphaned_media_files
 
@@ -107,6 +108,7 @@ async def delete_post_media(post_id: int, post_media_id: int, db: SessionDep) ->
 
     Deletes:
     - PostMedia record linking post to media asset
+    - For a live photo, also its video (the live_video at the same position)
     - Physical file if no other posts reference the same asset
 
     Does NOT delete:
@@ -121,15 +123,23 @@ async def delete_post_media(post_id: int, post_media_id: int, db: SessionDep) ->
     if not post_media:
         raise HTTPException(status_code=404, detail='Post media not found')
 
-    # Store media asset for later file deletion check
-    media_asset = post_media.media_asset
+    to_delete = [post_media]
+    if post_media.media_type == MediaType.live_photo:
+        to_delete += [
+            item for item in post_media.post.media_items
+            if item.position == post_media.position and item.media_type == MediaType.live_video
+        ]
 
-    # Delete PostMedia record
-    db.delete(post_media)
+    # Store media assets for later file deletion check
+    media_assets = [item.media_asset for item in to_delete]
+
+    # Delete PostMedia records
+    for item in to_delete:
+        db.delete(item)
     db.commit()
 
-    # Check and delete orphaned media file
-    deleted_files = delete_orphaned_media_files(db, [media_asset])
+    # Check and delete orphaned media files
+    deleted_files = delete_orphaned_media_files(db, media_assets)
 
     # Reorder remaining media items
     remaining_items = db.query(PostMedia).filter_by(post_id=post_id).order_by(PostMedia.position).all()

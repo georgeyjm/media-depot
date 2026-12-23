@@ -1205,127 +1205,97 @@ function toggleJobRow(jobId, summaryTr) {
 }
 
 // ===== Delete Functionality =====
-// Delete Confirmation Modal State
-let pendingDelete = null; // { type: 'post' | 'item', postId, postMediaId?, details }
+const DELETE_ITEM_ICONS = {
+    image: `
+        <path d="M15 8h.01"/>
+        <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3h-12a3 3 0 0 1-3-3z"/>
+        <path d="M3 16l5-5c.928-.893 2.072-.893 3 0l5 5"/>
+        <path d="M14 14l1-1c.928-.893 2.072-.893 3 0l3 3"/>`,
+    video: `
+        <path d="M15 10l4.553-2.276a1 1 0 0 1 1.447.894v6.764a1 1 0 0 1-1.447.894l-4.553-2.276z"/>
+        <path d="M3 8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z"/>`,
+};
+
+let pendingDelete = null; // What the Delete button will delete: { type: 'post' | 'item', postId, postMediaId? }
 
 function initDeleteHandlers() {
-    const deleteBtn = $('#modal-delete');
-    const deleteConfirmModal = $('#delete-confirm-modal');
-    const deleteCancelBtn = $('#delete-confirm-cancel');
-    const deleteCloseBtn = $('#delete-confirm-close');
+    const modal = $('#delete-confirm-modal');
 
-    // Delete button click
-    deleteBtn?.addEventListener('click', (e) => {
+    $('#modal-delete').addEventListener('click', (e) => {
         e.stopPropagation();
         showDeleteOptions();
     });
+    $('#delete-confirm-cancel').addEventListener('click', hideDeleteConfirmation);
+    $('#delete-confirm-back').addEventListener('click', showDeleteOptions);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) hideDeleteConfirmation();
+    });
 
-    // Cancel delete
-    [deleteCancelBtn, deleteCloseBtn, deleteConfirmModal].forEach(el => {
-        el?.addEventListener('click', (e) => {
-            if (e.target === el) {
-                hideDeleteConfirmation();
-            }
-        });
+    $('#delete-entire-btn').addEventListener('click', () => {
+        const post = state.currentPost;
+        const count = getDisplayableMediaItems(post.media_items).length;
+        showDeleteConfirmation(`Delete the entire post and its ${count} items?`, { type: 'post', postId: post.id });
+    });
+    $('#delete-item-btn').addEventListener('click', () => {
+        const post = state.currentPost;
+        const item = getDisplayableMediaItems(post.media_items)[state.currentMediaIndex];
+        showDeleteConfirmation(`Delete only this ${mediaKind(item)}?`, { type: 'item', postId: post.id, postMediaId: item.id });
+    });
+    $('#delete-post-btn').addEventListener('click', (e) => {
+        // The second click of a double click on an option must not confirm it
+        if (e.detail > 1 || !pendingDelete) return;
+        const deleteInfo = pendingDelete;
+        hideDeleteConfirmation();
+        executeDelete(deleteInfo);
     });
 }
 
+function mediaKind(item) {
+    if (item.media_type === 'video') return 'video';
+    return item.liveVideo ? 'live photo' : 'image';
+}
+
+// Step 1: choose between the current item and the entire post (skipped if there is only one item)
 function showDeleteOptions() {
     const post = state.currentPost;
     if (!post) return;
 
+    pendingDelete = null;
     const modal = $('#delete-confirm-modal');
-    const title = $('#delete-confirm-title');
-    const details = $('#delete-confirm-details');
-    const actionsDiv = modal.querySelector('.delete-confirm-actions');
+    const content = modal.querySelector('.delete-confirm-content');
+    const items = getDisplayableMediaItems(post.media_items);
+    const hasOptions = items.length > 1;
+    content.classList.toggle('has-options', hasOptions);
 
-    const mediaCount = post.media_items?.length || 0;
-    const hasThumb = post.thumbnail_path ? 1 : 0;
-
-    if (mediaCount <= 1) {
-        // Single item or no items - show simple confirmation to delete post
-        title.textContent = 'Delete Post?';
-        details.innerHTML = `
-            <p><strong>This will delete:</strong></p>
-            <ul>
-                <li>Post: "${post.title || 'Untitled'}"</li>
-                ${mediaCount > 0 ? `<li>1 media file</li>` : ''}
-                ${hasThumb ? '<li>1 thumbnail</li>' : ''}
-                <li>All associated metadata</li>
-            </ul>
-            <p style="margin-top: 12px; color: var(--text-secondary);">
-                Physical files will be removed from disk.
-            </p>
+    if (hasOptions) {
+        const kind = mediaKind(items[state.currentMediaIndex]);
+        $('#delete-confirm-title').textContent = 'What do you want to delete?';
+        $('#delete-item-icon').innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                ${kind === 'video' ? DELETE_ITEM_ICONS.video : DELETE_ITEM_ICONS.image}
+            </svg>
         `;
-
-        // Simple confirm/cancel buttons
-        actionsDiv.innerHTML = `
-            <button class="btn-secondary" id="delete-confirm-cancel">Cancel</button>
-            <button class="btn-danger" id="delete-confirm-delete-post">Delete Post</button>
-        `;
-
-        // Add click handler for delete post button
-        const deletePostBtn = $('#delete-confirm-delete-post');
-        deletePostBtn.addEventListener('click', async () => {
-            await executeDelete({ type: 'post', postId: post.id });
-            hideDeleteConfirmation();
-        });
-
+        $('#delete-item-label').textContent = `Only this ${kind}`;
+        $('#delete-item-hint').textContent = `${state.currentMediaIndex + 1} of ${items.length}, ${items.length === 2 ? 'the other one stays' : 'the others stay'}`;
+        $('#delete-entire-hint').textContent = `All ${items.length} items`;
+        content.classList.remove('confirming');
     } else {
-        // Multiple items - show options to delete post or current item
-        const currentIndex = state.currentMediaIndex;
-        const currentItem = post.media_items?.[currentIndex];
-
-        title.textContent = 'Delete Options';
-        details.innerHTML = `
-            <p><strong>What would you like to delete?</strong></p>
-            <p style="margin-top: 12px; color: var(--text-secondary);">
-                This post has ${mediaCount} media items. You can delete the entire post or just the current item.
-            </p>
-        `;
-
-        // Two delete buttons + cancel
-        actionsDiv.innerHTML = `
-            <button class="btn-secondary" id="delete-confirm-cancel">Cancel</button>
-            <button class="btn-danger" id="delete-confirm-delete-item" style="background: rgba(220, 38, 38, 0.7);">
-                Delete Current Item (${currentIndex + 1}/${mediaCount})
-            </button>
-            <button class="btn-danger" id="delete-confirm-delete-post">Delete Entire Post</button>
-        `;
-
-        // Add click handlers
-        const deleteItemBtn = $('#delete-confirm-delete-item');
-        const deletePostBtn = $('#delete-confirm-delete-post');
-
-        deleteItemBtn.addEventListener('click', async () => {
-            await executeDelete({
-                type: 'item',
-                postId: post.id,
-                postMediaId: currentItem.id
-            });
-            hideDeleteConfirmation();
-        });
-
-        deletePostBtn.addEventListener('click', async () => {
-            await executeDelete({ type: 'post', postId: post.id });
-            hideDeleteConfirmation();
-        });
+        showDeleteConfirmation('Delete this post?', { type: 'post', postId: post.id });
     }
-
-    // Re-attach cancel button handler
-    const cancelBtn = $('#delete-confirm-cancel');
-    const closeBtn = $('#delete-confirm-close');
-    [cancelBtn, closeBtn].forEach(btn => {
-        btn?.addEventListener('click', hideDeleteConfirmation);
-    });
 
     modal.classList.add('active');
 }
 
+// Step 2: confirm
+function showDeleteConfirmation(title, deleteInfo) {
+    pendingDelete = deleteInfo;
+    $('#delete-confirm-title').textContent = title;
+    $('.delete-confirm-content').classList.add('confirming');
+}
+
 function hideDeleteConfirmation() {
-    const modal = $('#delete-confirm-modal');
-    modal.classList.remove('active');
     pendingDelete = null;
+    $('#delete-confirm-modal').classList.remove('active');
 }
 
 async function executeDelete(deleteInfo) {
@@ -1374,7 +1344,8 @@ async function executeDelete(deleteInfo) {
             } else {
                 // Re-fetch post to get updated media list
                 await fetchAndShowPost(postId);
-                showNotification(`Media item deleted (${result.remaining_count} remaining)`, 'info');
+                const remaining = getDisplayableMediaItems(state.currentPost?.media_items).length;
+                showNotification(`Item deleted (${remaining} remaining)`, 'info');
             }
         }
 
@@ -1399,7 +1370,7 @@ async function fetchAndShowPost(postId) {
 
         // Update modal view
         state.currentPost = updatedPost;
-        state.currentMediaIndex = Math.min(state.currentMediaIndex, updatedPost.media_items.length - 1);
+        state.currentMediaIndex = Math.min(state.currentMediaIndex, getDisplayableMediaItems(updatedPost.media_items).length - 1);
 
         // Re-render the media
         renderCurrentMedia();
@@ -1894,7 +1865,13 @@ function initModals() {
     // Keyboard navigation
     document.addEventListener('keydown', (e) => {
         if (!elements.mediaModal.classList.contains('active')) return;
-        
+
+        // The delete dialog is on top of the viewer
+        if ($('#delete-confirm-modal').classList.contains('active')) {
+            if (e.key === 'Escape') hideDeleteConfirmation();
+            return;
+        }
+
         if (e.key === 'Escape') closeMediaModal();
         if (e.key === 'ArrowLeft') navigateMedia(-1);
         if (e.key === 'ArrowRight') navigateMedia(1);
@@ -1947,14 +1924,6 @@ async function openPostModal(postId) {
             elements.creatorAvatar.style.display = 'none';
         }
         
-        // Show navigation if multiple displayable media items
-        const displayableItems = getDisplayableMediaItems(post.media_items);
-        if (displayableItems.length > 1) {
-            elements.mediaNav.style.display = 'flex';
-        } else {
-            elements.mediaNav.style.display = 'none';
-        }
-
         renderCurrentMedia();
         elements.mediaModal.classList.add('active');
         document.body.style.overflow = 'hidden';
@@ -2004,12 +1973,14 @@ function getDisplayableMediaItems(mediaItems) {
 
 function renderCurrentMedia() {
     const post = state.currentPost;
+    const displayableItems = getDisplayableMediaItems(post?.media_items);
+    elements.mediaNav.style.display = displayableItems.length > 1 ? 'flex' : 'none';
+
     if (!post || !post.media_items || post.media_items.length === 0) {
         elements.mediaViewer.innerHTML = '<p style="color: var(--text-muted);">No media available</p>';
         return;
     }
 
-    const displayableItems = getDisplayableMediaItems(post.media_items);
     const mediaItem = displayableItems[state.currentMediaIndex];
     if (!mediaItem || !mediaItem.file_path) {
         elements.mediaViewer.innerHTML = '<p style="color: var(--text-muted);">Media not found</p>';

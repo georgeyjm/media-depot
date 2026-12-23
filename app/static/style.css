@@ -1794,59 +1794,96 @@ td.job-row-details {
 }
 
 .delete-confirm-content {
-    max-width: 500px;
+    width: 100%;
+    max-width: 380px;
     background: var(--bg-elevated);
-    border-radius: 12px;
-    padding: 0;
+    border-radius: var(--radius-lg);
+    padding: 24px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
 }
 
-.delete-confirm-header {
-    padding: 24px 24px 16px;
-    border-bottom: 1px solid var(--border-color);
+.delete-confirm-content h2 {
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+
+.delete-confirm-note {
+    margin-top: 4px;
+    font-size: 0.875rem;
+    color: var(--text-muted);
+}
+
+.delete-options {
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+.delete-option {
+    display: flex;
     align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
-.delete-confirm-header h2 {
-    margin: 0;
-    font-size: 20px;
+.delete-option:hover,
+.delete-option:focus-visible {
+    border-color: var(--error);
+    background: color-mix(in srgb, var(--error) 8%, transparent);
+}
+
+.delete-option svg {
+    display: block;
+    width: 22px;
+    height: 22px;
     color: var(--error);
 }
 
-.delete-confirm-body {
-    padding: 24px;
+.delete-option-label,
+.delete-option-hint {
+    display: block;
 }
 
-.delete-warning {
-    color: var(--error);
+.delete-option-label {
+    font-size: 0.95rem;
     font-weight: 500;
-    margin-bottom: 16px;
 }
 
-#delete-confirm-details {
-    background: var(--bg-secondary);
-    border-radius: 8px;
-    padding: 16px;
-    margin-top: 12px;
-}
-
-#delete-confirm-details ul {
-    margin: 8px 0 0 0;
-    padding-left: 24px;
-}
-
-#delete-confirm-details li {
-    margin: 4px 0;
-    color: var(--text-secondary);
+.delete-option-hint {
+    margin-top: 2px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
 }
 
 .delete-confirm-actions {
-    padding: 16px 24px 24px;
     display: flex;
     gap: 12px;
     justify-content: flex-end;
+    margin-top: 20px;
+}
+
+/* Step 1 (choose) shows the options and Cancel; step 2 (.confirming) the warning and Delete.
+   Back replaces Cancel in step 2 if there was a step 1 (.has-options). */
+.delete-confirm-content.confirming .delete-options,
+.delete-confirm-content:not(.confirming) .delete-confirm-note,
+.delete-confirm-content:not(.confirming) #delete-post-btn,
+.delete-confirm-content:not(.confirming) #delete-confirm-back,
+.delete-confirm-content:not(.has-options) #delete-confirm-back,
+.delete-confirm-content.has-options.confirming #delete-confirm-cancel {
+    display: none;
+}
+
+.delete-confirm-content:not(.confirming) #delete-confirm-cancel {
+    flex: 1;
 }
 
 .btn-danger {

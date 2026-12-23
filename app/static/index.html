@@ -323,18 +323,35 @@
 
     <!-- Delete Confirmation Modal -->
     <div class="modal-overlay" id="delete-confirm-modal">
-        <div class="modal-content delete-confirm-content">
-            <div class="delete-confirm-header">
-                <h2 id="delete-confirm-title">Delete Post?</h2>
-                <button class="modal-close" id="delete-confirm-close">✕</button>
-            </div>
-            <div class="delete-confirm-body">
-                <p class="delete-warning">⚠️ This action cannot be undone.</p>
-                <div id="delete-confirm-details"></div>
+        <div class="modal-content delete-confirm-content" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
+            <h2 id="delete-confirm-title"></h2>
+            <p class="delete-confirm-note">This can't be undone.</p>
+            <div class="delete-options" id="delete-options">
+                <button class="delete-option" id="delete-item-btn">
+                    <span id="delete-item-icon"></span>
+                    <span>
+                        <span class="delete-option-label" id="delete-item-label"></span>
+                        <span class="delete-option-hint" id="delete-item-hint"></span>
+                    </span>
+                </button>
+                <button class="delete-option" id="delete-entire-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M7 5.667a2.667 2.667 0 0 1 2.667-2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1-2.667 2.667h-8.666a2.667 2.667 0 0 1-2.667-2.667z"/>
+                        <path d="M4.012 7.26a2.005 2.005 0 0 0-1.012 1.737v10c0 1.1.9 2 2 2h10c.75 0 1.158-.385 1.5-1"/>
+                        <path d="M17 7h.01"/>
+                        <path d="M7 13l3.644-3.644a1.21 1.21 0 0 1 1.712 0l3.644 3.644"/>
+                        <path d="M15 12l1.644-1.644a1.21 1.21 0 0 1 1.712 0l2.644 2.644"/>
+                    </svg>
+                    <span>
+                        <span class="delete-option-label">Entire post</span>
+                        <span class="delete-option-hint" id="delete-entire-hint"></span>
+                    </span>
+                </button>
             </div>
             <div class="delete-confirm-actions">
+                <button class="btn-secondary" id="delete-confirm-back">Back</button>
                 <button class="btn-secondary" id="delete-confirm-cancel">Cancel</button>
-                <button class="btn-danger" id="delete-confirm-delete">Delete</button>
+                <button class="btn-danger" id="delete-post-btn">Delete</button>
             </div>
         </div>
     </div>
