@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from gallery_dl import config as gdl_config
+from gallery_dl.exception import HttpError
 from gallery_dl.job import DataJob
 
 from app.config import settings
@@ -85,6 +86,19 @@ class InsHandler(BaseHandler):
             return PostType.carousel
         return PostType.unknown
 
+    @staticmethod
+    def _is_missing_post_error(error: Exception) -> bool:
+        '''
+        Check if Instagram reported the post as deleted, unavailable or never existing.
+        Other errors (e.g. 401 on stale cookies) say nothing about whether the post exists.
+        '''
+        if not isinstance(error, HttpError) or error.response is None:
+            return False
+        return error.status == 400 and any(
+            message in error.response.text
+            for message in ('Media not found or unavailable', 'Invalid media_id')
+        )
+
     def extract_info(self) -> PostInfo | None:
         '''Extract post metadata using gallery-dl DataJob.'''
         if not self._resolved_url:
@@ -97,6 +111,11 @@ class InsHandler(BaseHandler):
         except Exception as e:
             print(f'gallery-dl DataJob failed: {e}')
             raise e
+        # DataJob collects extraction errors instead of raising them
+        if job.exception:
+            if self._is_missing_post_error(job.exception):
+                return None
+            raise job.exception
         if not job.data:
             print('No data returned from gallery-dl')
             return None

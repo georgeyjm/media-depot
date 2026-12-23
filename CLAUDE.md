@@ -190,6 +190,10 @@ Videos are not handled yet - see `docs/video-dedup-plan.md`.
 - `DataJob(url, file=None)` - Extract metadata without downloading (set `file=None` to suppress JSON output)
 - `DownloadJob(url)` - Download media
 - Track downloaded files by replacing `job.out` with custom `_GalleryDlPathCollector`
+- `DataJob.run()` never raises extraction errors; check `job.exception` afterwards
+
+**Deleted posts:** the post page returns 200 either way; only the API call tells. Deleted or unavailable posts give
+400 `Media not found or unavailable` (or `Invalid media_id`), while missing/stale cookies give 401 for every post.
 
 **Cookie requirement:** Instagram requires authentication cookies in `~/.crawler/cookies.txt`
 
