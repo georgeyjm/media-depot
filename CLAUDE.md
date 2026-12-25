@@ -147,7 +147,9 @@ never fail the job). For the existing library run once:
 `merge_assets(keeper, loser)` re-points PostMedia/thumbnails/profile pics, gives the keeper the
 more specific media type (`live_photo > image > thumbnail`), deletes the loser row with a Core
 delete, and moves the loser's file to **`media/.trash/`** (empty it by hand). Resolved candidates
-are kept as history; their asset FKs are `SET NULL`. When an asset is deleted for good instead
+are kept as history; their asset FKs are `SET NULL`. If one post has both images, a single item is left:
+a live photo if either was one, whichever file is kept (its `live_video` is paired by position, so that
+row has to stay; `link_post_media_asset` does the same for identical bytes). When an asset is deleted for good instead
 (`delete_orphaned_media_files`), its candidates are deleted with it.
 
 **Undo** (Z in the Dedup tab) covers the last decision only. `dedup_last_decision` holds a single row

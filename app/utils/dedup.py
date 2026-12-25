@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import settings
 from app.models import Creator, DedupCandidate, DedupLastDecision, MediaAsset, MediaFingerprint, Post, PostMedia
 from app.models.enums import MEDIA_TYPE_PRIORITY, DedupStatus, MediaType
-from app.utils.db import delete_orphaned_media_files, to_absolute_media_path, to_relative_media_path
+from app.utils.db import delete_orphaned_media_files, has_live_video, to_absolute_media_path, to_relative_media_path
 from app.utils.download import hash_file
 from app.utils.user_settings import get_user_settings
 
@@ -198,14 +198,7 @@ def repair_thumbnail_typed_post_media(db: Session) -> tuple[int, int]:
     ).all()
     for asset in assets:
         # A still that shares its carousel position with a live_video is a live photo
-        is_live = any(
-            db.query(PostMedia).join(PostMedia.media_asset).filter(
-                PostMedia.post_id == ref.post_id,
-                PostMedia.position == ref.position,
-                MediaAsset.media_type == MediaType.live_video,
-            ).first() is not None
-            for ref in asset.post_media_refs
-        )
+        is_live = any(has_live_video(db, ref.post_id, ref.position) for ref in asset.post_media_refs)
         asset.media_type = MediaType.live_photo if is_live else MediaType.image
     db.commit()
 
@@ -298,18 +291,27 @@ def merge_assets(db: Session, keeper: MediaAsset, loser: MediaAsset, candidate_i
         ],
     }
 
-    # PostMedia: re-point, unless the post already links the keeper (uq_post_media_asset)
-    keeper_post_ids = set(db.scalars(select(PostMedia.post_id).where(PostMedia.media_asset_id == keeper_id)))
+    # PostMedia: re-point. If the post already links the keeper, only one of the two rows can stay
+    # (uq_post_media_asset): the keeper's, unless only the loser's is a live photo. Its video is
+    # paired by position, so dropping that row would hide the video.
+    keeper_refs = {ref.post_id: ref for ref in db.query(PostMedia).filter_by(media_asset_id=keeper_id)}
     affected_post_ids = set(snapshot['thumbnail_post_ids'])
     for post_media in db.query(PostMedia).filter_by(media_asset_id=loser_id).all():
         affected_post_ids.add(post_media.post_id)
-        if post_media.post_id in keeper_post_ids:
-            snapshot['removed_post_media'].append(_row_values(post_media))
-            db.delete(post_media)
-        else:
-            snapshot['repointed_post_media_ids'].append(post_media.id)
-            post_media.media_asset_id = keeper_id
-            keeper_post_ids.add(post_media.post_id)
+        keeper_ref = keeper_refs.get(post_media.post_id)
+        if keeper_ref:
+            loser_stays = (
+                has_live_video(db, post_media.post_id, post_media.position)
+                and not has_live_video(db, keeper_ref.post_id, keeper_ref.position)
+            )
+            removed = keeper_ref if loser_stays else post_media
+            snapshot['removed_post_media'].append(_row_values(removed))
+            db.delete(removed)
+            db.flush()  # Before re-pointing, or both rows would briefly link the keeper
+            if not loser_stays:
+                continue
+        snapshot['repointed_post_media_ids'].append(post_media.id)
+        post_media.media_asset_id = keeper_id
 
     db.execute(update(Post).where(Post.thumbnail_asset_id == loser_id).values(thumbnail_asset_id=keeper_id))
     db.execute(update(Creator).where(Creator.profile_pic_asset_id == loser_id).values(profile_pic_asset_id=keeper_id))

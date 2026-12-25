@@ -335,9 +335,21 @@ def download_media_asset_from_urls(
         raise last_exception
 
 
+def has_live_video(db: Session, post_id: int, position: int) -> bool:
+    '''Whether this position of a post is a live photo, i.e. also holds a live_video.'''
+    return db.query(PostMedia).join(PostMedia.media_asset).filter(
+        PostMedia.post_id == post_id,
+        PostMedia.position == position,
+        MediaAsset.media_type == MediaType.live_video,
+    ).first() is not None
+
+
 def link_post_media_asset(db: Session, post: Post, media_asset: MediaAsset, position: int = 0, commit: bool = True) -> PostMedia:
     '''
     Link a single MediaAsset record to a Post record.
+
+    A post links an asset only once. If it has the same picture both as a static image and as a
+    live photo, the live photo's position wins, or its video would be left without a picture.
     '''
     # Check for duplicate entry
     post_media = db.query(PostMedia).filter_by(
@@ -346,8 +358,18 @@ def link_post_media_asset(db: Session, post: Post, media_asset: MediaAsset, posi
     ).first()
 
     if post_media:
+        if (
+            post_media.position != position
+            and has_live_video(db, post.id, position)
+            and not has_live_video(db, post.id, post_media.position)
+        ):
+            post_media.position = position
+            if commit:
+                db.commit()
+            else:
+                db.flush()
         return post_media
-    
+
     post_media = PostMedia(
         post_id=post.id,
         media_asset_id=media_asset.id,
